@@ -3,6 +3,8 @@
 A private, open-source notes app for Android and Windows: notes, a password vault, OCR, handwriting, and sync
 between your own devices with no cloud server in between.
 
+<a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
+
 ## Download 1.6.6
 
 - **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.6) (`arm64-v8a` for
