@@ -36,6 +36,10 @@ try:
     print(f"::notice title=Hugging Face token::user {who.get('name')}, token role {role}")
 except Exception as e:
     fail(f"the token was refused by Hugging Face ({type(e).__name__}); make a new one with write access")
+# A version's files never change once published: a later push of the same version (a README fix, say) keeps them.
+if api.file_exists(repo, f"windows/{version}/SHA256SUMS.txt"):
+    print(f"::notice title=Already published::windows/{version} is on Hugging Face; kept as it is")
+    sys.exit(0)
 try:
     for f in files:
         api.upload_file(path_or_fileobj=f, path_in_repo=f"windows/{version}/{names[f]}", repo_id=repo,

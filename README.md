@@ -3,7 +3,7 @@
 A private, open-source notes app for Android and Windows: notes, a password vault, OCR, handwriting, and sync
 between your own devices with no cloud server in between.
 
-<a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
+<a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
 ## Download 1.6.6
 
@@ -11,6 +11,8 @@ between your own devices with no cloud server in between.
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
 - **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.6),
   built by this repository's GitHub Actions.
+- **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
+  same files, checked against Hugging Face's checksums before they're attached.
 
 To check a download, compare its SHA-256 with the folder's `SHA256SUMS.txt` (on Windows:
 `certutil -hashfile <file> SHA256`). Every Android release is signed with the same key, whose certificate SHA-256 is
