@@ -45,3 +45,4 @@ try:
 except Exception as e:
     fail(f"upload to {repo} failed: {type(e).__name__}: {e}")
 print(sums)
+print(f"::notice title=Published to Hugging Face::https://huggingface.co/{repo}/tree/main/windows/{version}")
