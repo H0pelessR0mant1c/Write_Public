@@ -18,11 +18,30 @@ def sha256(path):
 
 names = {f: f"Write-{version}-" + {".exe": "setup.exe", ".zip": "portable-windows.zip"}[os.path.splitext(f)[1]] for f in files}
 sums = "".join(f"{sha256(f)}  {names[f]}\n" for f in files)
-api = HfApi(token=os.environ["HF_TOKEN"])
+token = os.environ.get("HF_TOKEN", "").strip()
 repo = os.environ["HF_REPO"]
-for f in files:
-    api.upload_file(path_or_fileobj=f, path_in_repo=f"windows/{version}/{names[f]}", repo_id=repo,
-                    commit_message=f"Windows {version}: {names[f]}")
-api.upload_file(path_or_fileobj=sums.encode(), path_in_repo=f"windows/{version}/SHA256SUMS.txt", repo_id=repo,
-                commit_message=f"Windows {version}: checksums")
+
+def fail(why):
+    # A GitHub annotation, readable from the run's summary. Never includes the token.
+    msg = str(why).replace(token, "***") if token else str(why)
+    print(f"::error title=Publishing to Hugging Face failed::{msg.splitlines()[0][:400] if msg else type(why).__name__}")
+    sys.exit(1)
+
+if not token:
+    fail("HF_TOKEN is empty")
+api = HfApi(token=token)
+try:
+    who = api.whoami()
+    role = (who.get("auth", {}).get("accessToken", {}) or {}).get("role", "?")
+    print(f"::notice title=Hugging Face token::user {who.get('name')}, token role {role}")
+except Exception as e:
+    fail(f"the token was refused by Hugging Face ({type(e).__name__}); make a new one with write access")
+try:
+    for f in files:
+        api.upload_file(path_or_fileobj=f, path_in_repo=f"windows/{version}/{names[f]}", repo_id=repo,
+                        commit_message=f"Windows {version}: {names[f]}")
+    api.upload_file(path_or_fileobj=sums.encode(), path_in_repo=f"windows/{version}/SHA256SUMS.txt", repo_id=repo,
+                    commit_message=f"Windows {version}: checksums")
+except Exception as e:
+    fail(f"upload to {repo} failed: {type(e).__name__}: {e}")
 print(sums)
