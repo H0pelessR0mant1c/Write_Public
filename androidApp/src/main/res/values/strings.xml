@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_new">New note</string>
+    <string name="shortcut_jot">Quick jot</string>
+    <string name="shortcut_jot_long">Quick jot: write and draw</string>
+    <string name="shortcut_scan">Scan text</string>
+    <string name="tile_label">New note</string>
+    <string name="widget_description">Today from your planner, while Write is unlocked</string>
+</resources>

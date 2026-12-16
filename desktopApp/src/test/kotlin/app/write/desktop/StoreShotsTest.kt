@@ -1,0 +1,213 @@
+package app.write.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Density
+import app.write.core.crypto.Argon2Params
+import app.write.core.model.Block
+import app.write.core.model.Notebook
+import app.write.core.model.ParaStyle
+import app.write.core.model.Reminder
+import app.write.core.vault.VaultItem
+import app.write.core.vault.VaultKind
+import app.write.ui.App
+import app.write.ui.AppState
+import app.write.ui.Fonts
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import kotlin.test.Test
+
+/**
+ * Screens for the store-style slides (tools/make_slides.py), made from made-up sample notes so they can be remade
+ * exactly for every release. Runs only with WRITE_STORE_SHOTS=1.
+ */
+@OptIn(ExperimentalTestApi::class)
+class StoreShotsTest {
+    @TempDir lateinit var dir: Path
+    private val pass = "amber quill folio"
+    init { Fonts.install { file, weight -> androidx.compose.ui.text.platform.Font("fonts/$file", weight) } }
+
+    private fun ComposeUiTest.shot(set: String, name: String) {
+        waitForIdle()
+        val out = Paths.get(System.getProperty("user.dir"), "build", "store-shots", set).also { Files.createDirectories(it) }
+        Files.write(out.resolve("$name.png"), Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+    }
+
+    private fun ComposeUiTest.waitForText(t: String) = waitUntil(timeoutMillis = 15_000) { onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    /** A made-up invitation photographed on a desk: a page with an event, a date and a QR code. */
+    private fun invite(): ByteArray {
+        val img = java.awt.image.BufferedImage(1400, 1800, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+        g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.color = java.awt.Color(52, 40, 30); g.fillRect(0, 0, 1400, 1800)
+        g.rotate(Math.toRadians(-3.0), 700.0, 900.0)
+        g.color = java.awt.Color(247, 243, 234); g.fillRect(200, 220, 1000, 1360)
+        g.color = java.awt.Color(30, 30, 34)
+        g.font = java.awt.Font(java.awt.Font.SERIF, java.awt.Font.BOLD, 76); g.drawString("Garden Party", 300, 420)
+        g.font = java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, 44)
+        g.drawString("14 January 2027 · Riverside Hall", 300, 540)
+        g.drawString("Doors open 7:30 PM", 300, 610)
+        g.drawString("Show this code at the door", 300, 720)
+        val qr = com.google.zxing.qrcode.QRCodeWriter().encode("https://example.org/invite/garden-party", com.google.zxing.BarcodeFormat.QR_CODE, 360, 360)
+        g.color = java.awt.Color.BLACK
+        for (y in 0 until 360) for (x in 0 until 360) if (qr[x, y]) g.fillRect(300 + x, 800 + y, 1, 1)
+        g.dispose()
+        return java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+    }
+
+    private fun platform(): app.write.ui.Platform {
+        val base = DesktopPlatform()
+        val png = invite()
+        return object : app.write.ui.Platform by base {
+            override suspend fun pick(kind: app.write.ui.PickKind) = app.write.ui.PickedFile("invite.png", "image/png", png.size.toLong()) { java.io.ByteArrayInputStream(png) }
+        }
+    }
+
+    private fun ComposeUiTest.scanShot(set: String) {
+        val tab = onAllNodesWithTag("tab-notes").fetchSemanticsNodes()
+        if (tab.isNotEmpty()) onAllNodesWithTag("tab-notes")[0].performClick() else onAllNodesWithText("Notes")[0].performClick()
+        waitForIdle()
+        onAllNodesWithContentDescription("Scan text")[0].performClick()
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("Choose a picture").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Choose a picture")[0].performClick()
+        waitUntil(timeoutMillis = 60_000) { onAllNodesWithText("Use this page").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Use this page")[0].performClick()
+        waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("scan-text").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle(); shot(set, "08-scan")
+        onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
+    }
+
+    private fun sample(state: AppState): app.write.core.Library.Session {
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val n = s.notes
+        val work = n.createNotebook(Notebook("", "Studio work", color = "#1F4E9C", cover = "abstract", finish = "sapphire", createdAt = 0, seed = 7, sheet = "lined"))
+        val travel = n.createNotebook(Notebook("", "Travel journal", color = "#7A1F2B", cover = "leather", finish = "saffiano", stitch = "gold", createdAt = 0, sheet = "ivory"))
+        val home = n.createNotebook(Notebook("", "Home", color = "#2E4A31", cover = "cloth", finish = "linen", createdAt = 0, sheet = "dot"))
+        n.create("Brand refresh: kickoff", listOf(Block.Paragraph("a", "Goals", ParaStyle.H2), Block.Check("b", "Moodboard by Friday", true),
+            Block.Check("c", "Two logo directions"), Block.Check("d", "Type pairing: serif headings, clean body"),
+            Block.Paragraph("e", "Keep it calm and readable. Fewer colours, more space.")), work.id)
+        n.create("Lisbon, day two", listOf(Block.Paragraph("a", "Tram 28 up to the castle at eight, before the crowds. Coffee at a tiny place with blue tiles."),
+            Block.Paragraph("b", "Evening: fado in Alfama. Write down the singer's name.")), travel.id)
+        n.create("Lisbon, day three", listOf(Block.Paragraph("a", "Train to Sintra. Pena Palace in the fog, then the long walk down through the forest."),
+            Block.Check("b", "Postcards for the family"), Block.Check("c", "Pastéis de nata, again", true)), travel.id)
+        n.create("Pasta for four", listOf(Block.Check("a", "Rigatoni"), Block.Check("b", "San Marzano tomatoes"), Block.Check("c", "Basil", true), Block.Check("d", "Parmesan")), home.id)
+        n.create("Boiler service", listOf(Block.Paragraph("a", "Book the annual service.")), home.id).let { x -> n.update(x.copy(reminder = Reminder(System.currentTimeMillis() + 86_400_000))) }
+        n.create("Reading list", listOf(Block.Paragraph("a", "The Name of the Rose · Middlemarch · A Pattern Language")))
+        s.vault.create(VaultItem(id = "", kind = VaultKind.LOGIN, title = "Example Mail", username = "sam@example.org", password = "correct-horse-battery-staple", urls = listOf("mail.example.org"), createdAt = 0, updatedAt = 0))
+        s.vault.create(VaultItem(id = "", kind = VaultKind.LOGIN, title = "Hugging Face", username = "sam@example.org", password = "made-up-sample-passphrase-42", urls = listOf("huggingface.co"), createdAt = 0, updatedAt = 0))
+        s.vault.create(VaultItem(id = "", kind = VaultKind.LOGIN, title = "GitHub", username = "sam-example", password = "another-made-up-passphrase", urls = listOf("github.com"), createdAt = 0, updatedAt = 0))
+        s.vault.create(VaultItem(id = "", kind = VaultKind.WIFI, title = "Home Wi-Fi", ssid = "Lantern", password = "a-long-made-up-passphrase", createdAt = 0, updatedAt = 0))
+        s.vault.create(VaultItem(id = "", kind = VaultKind.CARD, title = "Travel card", cardholder = "Sam Example", cardNumber = "4111111111111111", expiry = "08/29", createdAt = 0, updatedAt = 0))
+        // The planner: made-up to-dos, an event, trackers, and a few earlier days for the month view.
+        val pl = app.write.core.notes.Planner(n)
+        val pb = pl.ensureBook("").id
+        val today = java.time.LocalDate.now()
+        pl.addTodo(pb, today, "Send the deck to Priya").let { x -> pl.toggle(x.id, x.blocks.last().id) }
+        pl.addTodo(pb, today, "Book the dentist")
+        pl.addTodo(pb, today, "Pick up the dry cleaning")
+        pl.addNote(pb, today, "Slept well; the new pillow helps.")
+        mapOf("mood" to "4", "water" to "1250", "sleep" to "7.25", "steps" to "6840", "reading" to "34", "meds" to "0",
+            "gratitude" to "Coffee with Sam, and the rain stopping in time for the walk.").forEach { (k, v) -> pl.setValue(pb, today, k, v) }
+        pl.addMoney(pb, today, "spend", "Groceries", 1420); pl.addMoney(pb, today, "spend", "Coffee", 320)
+        val soon = java.time.ZonedDateTime.now().plusHours(2).withMinute(0).withSecond(0).withNano(0)
+        n.create("Lunch with Ana").let { x -> n.update(x.copy(reminderOnly = true, reminder = Reminder.of(soon.toInstant().toEpochMilli(), listOf(0), kind = "event").copy(icon = "call"))) }
+        for (i in 1..12) {
+            val d = today.minusDays(i.toLong())
+            pl.setValue(pb, d, "mood", listOf("3", "4", "5", "4", "2", "4", "3", "5", "4", "4", "3", "5")[i - 1])
+            pl.addTodo(pb, d, "Tidy the inbox").let { x -> if (i % 3 != 0) pl.toggle(x.id, x.blocks.last().id) }
+        }
+        // A budget, doses with times and a top-three star, for the trackers slide.
+        pl.saveSetup(pb, pl.setup(pb).let { st -> st.copy(trackers = st.trackers.map { t -> when (t.id) {
+            "spend" -> t.copy(limit = 300.0, unit = "month"); "meds" -> t.copy(options = listOf("Vitamin D", "Iron"), times = listOf("08:00", "20:00")); else -> t } }) })
+        pl.page(pb, today)?.let { pg -> pg.blocks.filterIsInstance<Block.Check>().getOrNull(1)?.let { pl.toggleTop(pb, today, it.id) } }
+        // The work side (made-up): its own planner, trackers and an event.
+        val wb = pl.ensureBook("work").id
+        pl.addTodo(pb.let { wb }, today, "Review the Q1 budget"); pl.addTodo(wb, today, "Reply to the agency")
+        pl.setValue(wb, today, "focus", "3.5"); pl.setValue(wb, today, "meetings", "2"); pl.setValue(wb, today, "wins", "Client signed off the first draft.")
+        n.create("Design review").let { x -> n.update(x.copy(reminderOnly = true, side = "work", reminder = Reminder.of(soon.plusHours(2).toInstant().toEpochMilli(), listOf(10), kind = "work"))) }
+        return s
+    }
+
+    /** The planner's slides: adding in one line, the trackers, the month, and the work side. */
+    private fun ComposeUiTest.planShots(set: String, state: AppState) {
+        onAllNodesWithTag("plan-add-handle")[0].performClick(); waitForIdle()
+        onAllNodesWithTag("plan-add")[0].performTextInput("lunch with Ana 1pm"); waitForText("also a reminder"); shot(set, "11-planner-add")
+        onAllNodesWithTag("plan-add")[0].performTextClearance(); waitForIdle()
+        onAllNodesWithTag("tracker-spend")[0].performScrollTo(); waitForIdle(); shot(set, "12-planner-trackers")
+        onAllNodesWithTag("seg-Month")[0].performClick(); waitForIdle(); shot(set, "13-planner-month")
+        onAllNodesWithTag("seg-Day")[0].performClick(); waitForIdle()
+        state.updateSecure { it.copy(split = true, side = "work") }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Review the Q1 budget").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle(); shot(set, "14-planner-work")
+        state.updateSecure { it.copy(split = false, side = "personal") }; waitForIdle()
+    }
+
+    @Test fun `phone screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        // A wide phone (10:16), like the wide foldables; the slides' phone frame has that shape.
+        runDesktopComposeUiTest(1200, 1920) {
+            val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(2.625f)) { App(state, platform()) } }
+            waitForIdle(); shot("phone", "01-lock-first-run")
+            val s = sample(state); state.attach(s)
+            waitForText("Brand refresh"); shot("phone", "02-notes")
+            onAllNodesWithText("Lisbon, day two")[0].performClick(); waitForIdle(); shot("phone", "03-note")
+            // Back from a note in a notebook opens the notebook as a book at that page.
+            onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle(); Thread.sleep(600); waitForIdle(); shot("phone", "04-book")
+            onAllNodesWithContentDescription("Close book")[0].performClick(); waitForIdle()
+            waitForText("Vault")
+            onAllNodesWithTag("tab-planner")[0].performClick(); waitForText("Book the dentist"); shot("phone", "10-planner")
+            planShots("phone", state)
+            state.openVault(); onAllNodesWithText("Vault")[0].performClick(); waitForIdle(); shot("phone", "05-vault")
+            onAllNodesWithText("Settings")[0].performClick(); waitForIdle()
+            onAllNodesWithTag("settings-appearance")[0].performClick(); waitForIdle(); shot("phone", "06-appearance")
+            onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
+            onAllNodesWithTag("settings-devices")[0].performClick(); waitForIdle(); shot("phone", "09-devices")
+            onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
+            scanShot("phone")
+            state.lock(); waitForIdle(); shot("phone", "07-locked")
+        }
+    }
+
+    @Test fun `windows screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        runDesktopComposeUiTest(1920, 1080) {
+            val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(1.25f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s)
+            waitForText("Brand refresh")
+            onAllNodesWithText("Brand refresh: kickoff")[0].performClick(); waitForIdle(); shot("windows", "02-notes")
+            onAllNodesWithText("Travel journal")[0].performClick(); waitForIdle()
+            onAllNodesWithContentDescription("Read as a book")[0].performClick(); waitForIdle()
+            onAllNodesWithContentDescription("Next page")[0].performClick(); waitForIdle(); Thread.sleep(800); waitForIdle(); shot("windows", "04-book")
+            onAllNodesWithContentDescription("Close book")[0].performClick(); waitForIdle()
+            onAllNodesWithTag("tab-planner")[0].performClick(); waitForText("Book the dentist"); shot("windows", "10-planner")
+            planShots("windows", state)
+            state.openVault(); onAllNodesWithText("Vault")[0].performClick(); waitForIdle()
+            onAllNodesWithText("Example Mail")[0].performClick(); waitForIdle(); shot("windows", "05-vault")
+            onAllNodesWithText("Settings")[0].performClick(); waitForIdle(); shot("windows", "06-appearance")
+            onAllNodesWithTag("settings-devices")[0].performClick(); waitForIdle(); shot("windows", "09-devices")
+            scanShot("windows")
+            state.lock(); waitForIdle(); shot("windows", "07-locked")
+        }
+    }
+}

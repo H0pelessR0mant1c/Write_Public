@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A side's heading ("Work", "Personal") when they're kept apart. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/heading_text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="9dp"
+    android:paddingBottom="3dp"
+    android:textSize="11sp"
+    android:textStyle="bold"
+    android:letterSpacing="0.08"
+    android:textColor="#9DB8F2" />

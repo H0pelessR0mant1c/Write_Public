@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Permissions, and the only thing each is used for:
+  INTERNET, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE
+      Sync with your own paired devices on the same Wi-Fi. Write only ever connects to private addresses
+      (192.168.x, 10.x, 172.16-31.x, fe80::/fc00::); there is no server, no analytics and no update check.
+  CAMERA
+      Asked for only when you tap "Scan a code" to pair a device. Frames are read in memory and never saved.
+  POST_NOTIFICATIONS, SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED
+      Reminders you set on notes, on time, and again after the phone restarts.
+  USE_BIOMETRIC
+      Fingerprint unlock, if you turn it on.
+  The autofill service needs no permission; Android lets you turn it on in Settings › Passwords & accounts › Autofill.
+  No storage, contacts, location, microphone or account permissions. Files come in only through the system picker.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+
+    <application
+        android:name=".WriteApp"
+        android:label="Write"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.Write"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:hasFragileUserData="true"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".WriteActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Launcher entries, one per app icon (Settings › Appearance › App icon). Exactly one is enabled; the choice is
+             applied when Write next starts (AppIcons). ".MainActivity" is the standard icon under its old name, so an
+             existing home-screen icon keeps working after the update. -->
+        <activity-alias android:name=".MainActivity" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="true"
+            android:label="Write" android:icon="@mipmap/ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconMidnight" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_midnight">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconGold" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_gold">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconBurgundy" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_burgundy">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconInk" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_ink">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <!-- Quick Settings tile: opens Write into a new note (after unlocking). -->
+        <service
+            android:name=".NewNoteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_write"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Opened only by Write's own autofill service, through a PendingIntent. -->
+        <activity
+            android:name=".AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Write"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Fills logins from the vault in other apps and browsers. Only Android can bind to it. -->
+        <service
+            android:name=".WriteAutofillService"
+            android:exported="true"
+            android:label="Write"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/autofill_service" />
+        </service>
+
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
+
+        <!-- Home-screen widget: today from the planner, only while Write is unlocked. -->
+        <receiver android:name=".PlannerWidget" android:exported="false" android:label="Write planner">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_planner_info" />
+        </receiver>
+
+        <!-- The widget's list (read from memory while Write is unlocked). -->
+        <service android:name=".PlannerWidgetService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- "Send to an app": hands one file from the share cache to the app picked, read-only. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
+
+        <receiver android:name=".ReminderRestoreReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

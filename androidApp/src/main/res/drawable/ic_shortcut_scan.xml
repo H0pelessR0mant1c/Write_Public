@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Corner brackets: "Scan text". -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF2C6E62" android:pathData="M12,1a11,11 0,1 0,0.01 0z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,6h4v1.6h-2.4v2.4h-1.6zM14,6h4v4h-1.6v-2.4h-2.4zM6,14h1.6v2.4h2.4v1.6h-4zM16.4,14h1.6v4h-4v-1.6h2.4zM8.5,11.2h7v1.6h-7z"/>
+</vector>

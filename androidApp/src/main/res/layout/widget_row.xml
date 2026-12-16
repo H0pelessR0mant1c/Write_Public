@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One item: a bar in its notebook's (or side's) colour, the time, and what it is. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingTop="5dp"
+    android:paddingBottom="5dp">
+    <TextView
+        android:id="@+id/row_bar"
+        android:layout_width="3dp"
+        android:layout_height="22dp"
+        android:layout_marginEnd="9dp"
+        android:background="#9DB8F2" />
+    <TextView
+        android:id="@+id/row_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="42dp"
+        android:layout_marginEnd="6dp"
+        android:textColor="#8D8D96"
+        android:textSize="12.5sp" />
+    <TextView
+        android:id="@+id/row_text"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:textColor="#EDEDF1"
+        android:textSize="13.5sp"
+        android:maxLines="2"
+        android:ellipsize="end" />
+</LinearLayout>

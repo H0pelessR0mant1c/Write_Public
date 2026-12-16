@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press Write's icon. Each opens Write (still asking for the phone lock first) and starts the action. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_note" android:enabled="true" android:icon="@drawable/ic_shortcut_note"
+        android:shortcutShortLabel="@string/shortcut_new" android:shortcutLongLabel="@string/shortcut_new">
+        <intent android:action="app.write.action.NEW_NOTE" android:targetPackage="app.write" android:targetClass="app.write.android.WriteActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="quick_jot" android:enabled="true" android:icon="@drawable/ic_shortcut_jot"
+        android:shortcutShortLabel="@string/shortcut_jot" android:shortcutLongLabel="@string/shortcut_jot_long">
+        <intent android:action="app.write.action.QUICK_JOT" android:targetPackage="app.write" android:targetClass="app.write.android.WriteActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="scan" android:enabled="true" android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan" android:shortcutLongLabel="@string/shortcut_scan">
+        <intent android:action="app.write.action.SCAN" android:targetPackage="app.write" android:targetClass="app.write.android.WriteActivity" />
+    </shortcut>
+</shortcuts>

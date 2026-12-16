@@ -1,0 +1,5 @@
+# Bundled OCR models are checked by SHA-256: never let Git change their bytes (e.g. CRLF on Windows).
+ocr/** binary
+fonts/** binary
+brands/** binary
+tools/frames/** binary
