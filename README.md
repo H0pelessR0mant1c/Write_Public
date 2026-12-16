@@ -12,6 +12,10 @@ between your own devices with no cloud server in between.
 - **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.6),
   built by this repository's GitHub Actions.
 
+To check a download, compare its SHA-256 with the folder's `SHA256SUMS.txt` (on Windows:
+`certutil -hashfile <file> SHA256`). Every Android release is signed with the same key, whose certificate SHA-256 is
+`57f45f4adbcd0ef9f7aefedf385da0a88240b7e154871c73138e0a5a354cd158`.
+
 This repository holds each released version of Write's source; every commit is a release. Issues and feedback are
 welcome here.
 
