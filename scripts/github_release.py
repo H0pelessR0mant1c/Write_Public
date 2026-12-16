@@ -14,9 +14,14 @@ import hashlib, json, os, subprocess, sys, tempfile
 REPO = "H0pelessR0mant1c/Write_Public"
 HF = "H0pelessR0mant1c/write-releases"
 
+def fail(why):
+    # A GitHub annotation, readable from the run's summary.
+    print(f"::error title=GitHub release failed::{' '.join(str(why).split())[:600]}")
+    sys.exit(1)
+
 def gh(*args, input=None):
     r = subprocess.run(["gh", "api", *args], input=input, capture_output=True)
-    if r.returncode != 0: sys.exit(f"gh api {args[:3]} failed: {r.stdout.decode()[:300]} {r.stderr.decode()[:300]}")
+    if r.returncode != 0: fail(f"gh api {args[0].split('?')[0]} {' '.join(a for a in args[1:3])}: {r.stdout.decode()[:300]} {r.stderr.decode()[:300]}")
     return json.loads(r.stdout or b"null")
 
 def main(version, commit, notes):
@@ -31,7 +36,7 @@ def main(version, commit, notes):
         for name, want in sorted(listed.items()):
             path = hf_hub_download(HF, f"{folder}/{name}", token=api.token)
             got = hashlib.sha256(open(path, "rb").read()).hexdigest()
-            if got != want: sys.exit(f"{name}: checksum doesn't match Hugging Face's list")
+            if got != want: fail(f"{name}: checksum doesn't match Hugging Face's list")
             files.append((name, path)); sums.append(f"{want}  {name}\n")
     tmp = os.path.join(tempfile.mkdtemp(), "SHA256SUMS.txt")
     open(tmp, "w").write("".join(sums)); files.append(("SHA256SUMS.txt", tmp))
@@ -51,4 +56,9 @@ def main(version, commit, notes):
     print(rel["html_url"])
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    try:
+        main(*sys.argv[1:4])
+    except SystemExit:
+        raise
+    except Exception as e:
+        fail(f"{type(e).__name__}: {e}")
