@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -48,6 +49,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import app.write.core.crypto.Argon2Params
 import app.write.core.model.Block
 import app.write.core.model.ParaStyle
+import app.write.core.model.Note
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.junit.jupiter.api.Test
@@ -70,7 +72,19 @@ class UiTest {
     private fun ComposeUiTest.shot(name: String) {
         waitForIdle()
         val out = Paths.get(System.getProperty("user.dir"), "build", "shots").also { Files.createDirectories(it) }
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes
+        // The window, with any pop-ups (sheets drawn over everything) laid on top where they sit.
+        val roots = onAllNodes(androidx.compose.ui.test.isRoot())
+        val count = roots.fetchSemanticsNodes().size
+        val base = roots[0].captureToImage()
+        val png = if (count == 1) Image.makeFromBitmap(base.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes else {
+            val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(base.width, base.height)
+            surface.canvas.drawImage(Image.makeFromBitmap(base.asSkiaBitmap()), 0f, 0f)
+            for (i in 1 until count) {
+                val b = roots[i].fetchSemanticsNode().boundsInRoot
+                surface.canvas.drawImage(Image.makeFromBitmap(roots[i].captureToImage().asSkiaBitmap()), b.left, b.top)
+            }
+            surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+        }
         Files.write(out.resolve("$name.png"), png)
     }
 
@@ -587,6 +601,12 @@ class UiTest {
         waitUntil(timeoutMillis = 10_000) { saved.size == 3 }
         assertEquals("application/pdf", saved.last().first)
         assertTrue(String(saved.last().second, Charsets.ISO_8859_1).startsWith("%PDF-1.4"))
+        // On ruled paper the day's page draws the rules, with its text on them.
+        onNodeWithText("Image").performClick()
+        onNodeWithText("Lined").performScrollTo().performClick()
+        onNodeWithTag("share-save").performClick()
+        waitUntil(timeoutMillis = 10_000) { saved.size == 4 }
+        Files.write(Paths.get(System.getProperty("user.dir"), "build", "shots", "16d-planner-share-ruled.png"), saved.last().second)
         onNodeWithContentDescription("Close").performClick()
         state.lock()
         waitForIdle()
@@ -792,6 +812,58 @@ class UiTest {
         state.lock()
     }
 
+    @Test fun `an ink-pour book turns its pour in round the inside covers and down the spine`() = runDesktopComposeUiTest(1280, 820) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val book = s.notes.createNotebook(app.write.core.model.Notebook("", "Personal", color = "#556B2F", cover = "abstract", finish = "sunrise", createdAt = 0, seed = 11))
+        s.notes.create("Weekend in the hills", listOf(Block.Paragraph("a", "Leaving Friday after work.")), book.id)
+        s.notes.create("Gift ideas", listOf(Block.Paragraph("a", "A fountain pen for Sam.")), book.id)
+        state.attach(s)
+        waitForText("Personal")
+        onAllNodesWithText("Personal")[0].performClick()
+        waitForIdle()
+        onAllNodesWithContentDescription("Read as a book")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("page-count").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Next page").performClick()
+        waitForText("Page 1 of 2")
+        waitUntil(timeoutMillis = 10_000) { Pour.ready.intValue > 0 }
+        waitForIdle()
+        shot("74-pour-book-inside-cover")
+        onNodeWithContentDescription("Next page").performClick(); waitForText("Page 2 of 2")
+        waitForIdle()
+        shot("75-pour-book-inside-back")
+        state.lock()
+    }
+
+    @Test fun `text sits on the rules of ruled paper, in the editor and in the book`() = runDesktopComposeUiTest(1280, 820) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        state.setTheme(ThemeName.PAPER)
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val book = s.notes.createNotebook("Field notes", "#2E4A31")
+        s.notes.create("Weekend in the hills", listOf(
+            Block.Paragraph("a", "Leaving Friday after work; back Sunday evening if the weather holds and the trains run on time, which they rarely do on a Sunday."),
+            Block.Paragraph("b", "Packing", ParaStyle.H1),
+            Block.Check("c", "Boots and spare socks", done = true),
+            Block.Check("d", "Map of the ridge path"),
+            Block.Paragraph("e", "Costs", ParaStyle.H2),
+            Block.Paragraph("f", "Cabin for two nights, shared with Sam; fuel split with Alex."),
+            Block.Paragraph("g", "Leave the key with the neighbours.", ParaStyle.QUOTE),
+        ), book.id)
+        state.attach(s)
+        waitForText("Weekend in the hills")
+        onAllNodesWithText("Weekend in the hills")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("note-title").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        shot("84-ruled-editor")
+        onAllNodesWithContentDescription("Read")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("page-count").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        shot("85-ruled-book")
+        state.lock()
+    }
+
     @Test fun `a book opens like a printed one, its cover and pages turning, and closes at the back`() = runDesktopComposeUiTest(1280, 820) {
         val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
         setContent { App(state, DesktopPlatform()) }
@@ -826,12 +898,49 @@ class UiTest {
         mainClock.autoAdvance = true
         waitForText("Pages 2–3 of 3")
         onNodeWithContentDescription("Next page").performClick(); waitForText("Inside the back cover")
-        onNodeWithContentDescription("Next page").performClick(); waitForText("Back cover")
+        // Closing at the back: the back cover swings over as one stiff board, onto the last page.
+        mainClock.autoAdvance = false
+        onNodeWithContentDescription("Next page").performClick()
+        mainClock.advanceTimeBy(180); shot("73a-book-closing-early")
+        mainClock.advanceTimeBy(160); shot("73b-book-closing-middle")
+        mainClock.advanceTimeBy(160); shot("73c-book-closing-late")
+        mainClock.advanceTimeBy(900)
+        mainClock.autoAdvance = true
+        waitForText("Back cover")
         shot("73-book-back")
         // And back again, a page at a time.
         onNodeWithContentDescription("Previous page").performClick(); waitForText("Inside the back cover")
         onNodeWithContentDescription("Previous page").performClick(); waitForText("Pages 2–3 of 3")
         state.lock()
+    }
+
+    @Test fun `in the book on a phone, one tap makes back go to the list`() {
+        for (theme in listOf(ThemeName.BLACK, ThemeName.PAPER)) runDesktopComposeUiTest(400, 860) {
+            val d = java.nio.file.Files.createTempDirectory("btl")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            val book = s.notes.createNotebook("Field notes", "#2E4A31")
+            s.notes.create("Day one", listOf(Block.Paragraph("a", "Walked the ridge.")), book.id)
+            state.attach(s)
+            waitForText("Day one")
+            onNodeWithText("Day one").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("note-title").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("back-to-list").fetchSemanticsNodes().isNotEmpty() }
+            shot(if (theme == ThemeName.BLACK) "79a-phone-book-back-to-list" else "79b-phone-book-back-to-list-paper")
+            onNodeWithTag("back-to-list").performClick()
+            waitUntil(timeoutMillis = 5_000) { !state.securePrefs.backToBook }
+            waitForText("Back now goes to the list")
+            // From now on, back from a note goes straight to the list.
+            onNodeWithText("Day one").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("note-title").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("Back").performClick()
+            waitForIdle()
+            assertTrue(onAllNodesWithTag("page-count").fetchSemanticsNodes().isEmpty(), "no book this time")
+            state.lock()
+        }
     }
 
     @Test fun `on a phone a page curls over by hand, and falls back if let go early`() = runDesktopComposeUiTest(400, 860) {
@@ -865,12 +974,38 @@ class UiTest {
         area.performTouchInput { down(Offset(right - 20f, bottom * 0.8f)) }
         mainClock.advanceTimeBy(64)
         area.performTouchInput { moveTo(Offset(centerX, bottom * 0.75f)) }
+        mainClock.advanceTimeBy(64); shot("77-phone-turn-mid")
         mainClock.advanceTimeBy(64); shot("18a-phone-page-held")
         area.performTouchInput { moveTo(Offset(left + 20f, bottom * 0.75f)); up() }
         mainClock.advanceTimeBy(800)
         mainClock.autoAdvance = true
         waitForText("Page 2 of 2")
         state.lock()
+    }
+
+    @Test fun `an ink-pour notebook marks its notes with the most involved part of its pour`() {
+        for ((theme, w) in listOf(ThemeName.BLACK to 1280, ThemeName.PAPER to 400)) runDesktopComposeUiTest(w, 820) {
+            val d = java.nio.file.Files.createTempDirectory("pour")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            val book = s.notes.createNotebook(app.write.core.model.Notebook("", "Personal", color = "#556B2F", cover = "abstract", finish = "sunrise", createdAt = 0, seed = 11))
+            s.notes.create("Weekend in the hills", listOf(Block.Paragraph("a", "Leaving Friday after work.")), book.id)
+            s.notes.create("Gift ideas", listOf(Block.Paragraph("a", "A fountain pen for Sam.")), book.id)
+            state.attach(s)
+            waitForText("Gift ideas")
+            // The pour's own colour, not the plain olive stored underneath.
+            val sl = Pour.slice(book)
+            val c = sl.colour
+            assertTrue(kotlin.math.abs(c.red - 0x55 / 255f) + kotlin.math.abs(c.green - 0x6B / 255f) + kotlin.math.abs(c.blue - 0x2F / 255f) > 0.3f, "not the stored olive")
+            assertTrue(maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue) > 0.15f, "a colour, not grey")
+            assertTrue(sl.w > 0f && sl.h > 0f && sl.x + sl.w <= 1f && sl.y + sl.h <= 1f)
+            waitUntil(timeoutMillis = 10_000) { Pour.ready.intValue > 0 }
+            waitForIdle()
+            shot(if (theme == ThemeName.BLACK) "83-pour-marks-wide" else "23-phone-pour-marks-paper")
+            state.lock()
+        }
     }
 
     @Test fun `an ink-pour cover is drawn sharp at the size it's shown`() = runDesktopComposeUiTest(1280, 820) {
@@ -949,6 +1084,148 @@ class UiTest {
         onAllNodesWithText(other)[0].performClick()
         waitForIdle()
         state.setUi { it.copy(sidebar = "open", notesList = "column") }
+        state.lock()
+    }
+
+    /** A made-up note with a heading, a list, a checklist, a table and a picture, for sharing. */
+    private fun shareNote(s: app.write.core.Library.Session): Note {
+        val img = java.awt.image.BufferedImage(640, 360, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        img.createGraphics().apply {
+            paint = java.awt.GradientPaint(0f, 0f, java.awt.Color(0x2E, 0x4A, 0x31), 640f, 360f, java.awt.Color(0xC9, 0xA2, 0x4B)); fillRect(0, 0, 640, 360)
+            color = java.awt.Color(255, 255, 255, 200); fillOval(420, 60, 120, 120); dispose()
+        }
+        val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+        val blob = s.notes.putBlob(png)
+        return s.notes.create("Weekend in the hills", listOf(
+            Block.Paragraph("a", "Leaving Friday after work; back Sunday evening."),
+            Block.Paragraph("b", "Packing", ParaStyle.H2),
+            Block.Check("c", "Boots and spare socks", done = true),
+            Block.Check("d", "Map of the ridge path"),
+            Block.Check("e", "Flask and snacks"),
+            Block.Paragraph("f", "Costs", ParaStyle.H2),
+            Block.Table("g", listOf(listOf("What", "Who", "Cost"), listOf("Cabin", "Sam", "£120"), listOf("Fuel", "Alex", "£35"))),
+            Block.Image("h", blob, 640, 360, caption = "The view from the top, last time"),
+            Block.Paragraph("i", "Leave the key with the neighbours.", ParaStyle.QUOTE),
+        ))
+    }
+
+    @Test fun `share a note from its menu, as a picture, a PDF or text`() = runDesktopComposeUiTest(400, 860) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val n = shareNote(s)
+        state.attach(s)
+        waitForText("Weekend in the hills")
+        onAllNodesWithText("Weekend in the hills")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("note-title").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithContentDescription("More")[0].performClick()
+        onNodeWithText("Share…").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Preview").fetchSemanticsNodes().isNotEmpty() }
+        shot("22a-phone-share-note")
+        onNodeWithText("Text").performClick()
+        waitForText("☐ Map of the ridge path")
+        waitForText("What | Who | Cost")
+        shot("22b-phone-share-note-text")
+        // A long note as a PDF: A4 pages, split between lines, never through one.
+        val long = n.copy(blocks = n.blocks + (1..60).map { Block.Paragraph("x$it", "Line $it of a long note that goes on for a while.") })
+        val measurer = androidx.compose.ui.text.TextMeasurer(androidx.compose.ui.text.font.createFontFamilyResolver(), androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr)
+        val whole = renderPage(measurer, noteLines(n) { b -> s.notes.getBlob(b)?.let { org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap() } }, PaperStyles.of("ivory"), NoteFonts.family("figtree"))
+        Files.write(Paths.get(System.getProperty("user.dir"), "build", "shots", "22c-share-note-page.png"),
+            Image.makeFromBitmap(whole.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        // On ruled paper, the text sits on the rules: as a picture, and on each A4 page of a PDF.
+        val ruled = renderPage(measurer, noteLines(n) { b -> s.notes.getBlob(b)?.let { org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap() } }, PaperStyles.of("lined"), NoteFonts.family("figtree"))
+        Files.write(Paths.get(System.getProperty("user.dir"), "build", "shots", "22d-share-note-ruled.png"), Image.makeFromBitmap(ruled.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        val ruledPages = renderPages(measurer, noteLines(long) { null }, PaperStyles.of("lined"), NoteFonts.family("figtree"), 1240, 1754)
+        assertTrue(ruledPages.size >= 2)
+        Files.write(Paths.get(System.getProperty("user.dir"), "build", "shots", "22e-share-pdf-ruled-p2.png"), Image.makeFromBitmap(ruledPages[1].asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        val lines = noteLines(long) { null }
+        val pages = renderPages(measurer, lines, PaperStyles.of("ivory"), NoteFonts.family("figtree"), 1240, 1754)
+        assertTrue(pages.size >= 2, "a long note spans pages")
+        assertTrue(pages.all { it.width == 1240 && it.height == 1754 })
+        assertTrue(lines.any { it.kind == PageLine.Kind.SUB && it.text.startsWith("[Picture") }, "a picture that can't be read is named, not dropped")
+        state.lock()
+    }
+
+    @Test fun `share a note from a right-click in the list, on Paper`() = runDesktopComposeUiTest(1280, 820) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        state.setTheme(ThemeName.PAPER)
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        shareNote(s)
+        state.attach(s)
+        waitForText("Weekend in the hills")
+        onAllNodesWithTag("note-menu-area")[0].performMouseInput { rightClick(center) }
+        waitForText("Move to notebook")
+        onNodeWithTag("note-menu-share").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Preview").fetchSemanticsNodes().isNotEmpty() }
+        shot("82-share-note-right-click")
+        onNodeWithText("PDF").performClick()
+        onNodeWithContentDescription("Close").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isEmpty() }
+        state.lock()
+    }
+
+    @Test fun `with the list in the sidebar, notebooks open and close like drop-downs, and folded icons drop down their notes`() = runDesktopComposeUiTest(1000, 760) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        state.setUi { it.copy(notesList = "auto") }
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val home = s.notes.createNotebook("Home", "#2E4A31")
+        val work = s.notes.createNotebook("Work", "#1F4E9C")
+        s.notes.create("Boiler service", listOf(Block.Paragraph("a", "Call on Monday.")), home.id)
+        s.notes.create("Garden plan", listOf(Block.Paragraph("a", "Tulips by the fence.")), home.id)
+        s.notes.create("Quarterly figures", listOf(Block.Paragraph("a", "Draft by Friday.")), work.id)
+        state.attach(s)
+        waitForText("Home")
+        fun shown(t: String) = onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
+        // Click Home: its notes drop down beneath it. Click Work: both open. Click Home again: it closes.
+        onAllNodesWithTag("side-book")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { shown("Garden plan") }
+        onAllNodesWithTag("side-book")[1].performClick()
+        waitUntil(timeoutMillis = 5_000) { shown("Quarterly figures") && shown("Garden plan") }
+        shot("86-sidebar-books-open")
+        onAllNodesWithTag("side-book")[0].performClick()   // selects Home (already open)
+        onAllNodesWithTag("side-book")[0].performClick()   // and closes it
+        // (Selecting Home opens one of its notes in the editor, so count the notes listed in the sidebar.)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("side-note").fetchSemanticsNodes().size == 1 }
+        // Folded to icons: a notebook's cover drops down its notes; pick one to open it.
+        state.setUi { it.copy(sidebar = "icons") }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("sidebar-folded").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithTag("folded-book")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { shown("Boiler service") && shown("New note here") }
+        shot("87-folded-book-dropdown")
+        onAllNodesWithText("Boiler service")[0].performClick()
+        waitForText("Call on Monday")
+        state.setUi { it.copy(sidebar = "open", notesList = "column") }
+        state.lock()
+    }
+
+    @Test fun `dragging the notes list narrow folds it into the sidebar under its notebooks, and it comes back`() = runDesktopComposeUiTest(1280, 820) {
+        val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false)
+        setContent { App(state, DesktopPlatform()) }
+        val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+        val home = s.notes.createNotebook("Home", "#2E4A31")
+        s.notes.create("Boiler service", listOf(Block.Paragraph("a", "Call on Monday.")), home.id)
+        s.notes.create("Garden plan", listOf(Block.Paragraph("a", "Tulips by the fence.")), home.id)
+        state.attach(s)
+        waitForText("Garden plan")
+        onNodeWithTag("divider-list").assertExists()
+        // A slow drag a long way left: the list stops at its least width, resists, then folds into the sidebar.
+        onNodeWithTag("divider-list").performTouchInput {
+            down(center); repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(-25f, 0f)) }; up()
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("divider-list").fetchSemanticsNodes().isEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("side-book").fetchSemanticsNodes().isNotEmpty() && onAllNodesWithTag("unfold-list").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithTag("side-book")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("side-note").fetchSemanticsNodes().size == 2 }
+        shot("88-list-folded-into-sidebar")
+        // Remembered: the width saved is the folded one.
+        assertTrue((state.uiPrefs.columns.values.firstOrNull()?.getOrNull(1) ?: 999f) < Columns.LIST_FOLD)
+        // And back as its own column.
+        onNodeWithTag("unfold-list").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("divider-list").fetchSemanticsNodes().isNotEmpty() }
         state.lock()
     }
 

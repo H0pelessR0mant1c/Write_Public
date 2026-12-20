@@ -34,6 +34,10 @@ SLIDES = [
     ("08c-planner-track", "Keep track of what matters to you.", "Mood, water, sleep, spending, medication or your own, with goals and limits you set. Private ones stay out of anything you share.", "12-planner-trackers", "12-planner-trackers"),
     ("08d-planner-month", "See how it's going.", "Rings for to-dos done, a dot for each day's mood, habits with streaks, and the year as a square a day.", "13-planner-month", "13-planner-month"),
     ("08e-planner-work", "Work and personal, apart if you like.", "Each side has its own planner, trackers and reminders, and work reminders can wait for work hours.", "14-planner-work", "14-planner-work"),
+    ("11a-simple", "A kayak, not a yacht.", "Simple mode is for writing things down without tuning anything: notes and to-dos. Write asks which way you'd like it the first time; nothing is picked for you.", "20-simple-choose", "21-simple-notes"),
+    ("11b-simple-note", "Tap +, and write.", "One bar for a list, a picture, a drawing, scanned text or a reminder. Later today, tomorrow morning or Monday, in one tap.", "22-simple-note", "22-simple-note"),
+    ("11c-simple-same", "Simpler, not less private.", "The same encryption, sync, history and backups. Add the planner or the vault when you want them; switching back to everything loses nothing.", "23-simple-settings", "23-simple-settings"),
+    ("12-share", "Share a note as a page.", "An image, an A4 PDF or plain text, on Write's papers with the text on its rules, pictures and tables included. Saved, or sent to an app; never uploaded.", "15-share", "15-share"),
     ("07-sync", "Sync between your own devices only.", "Over your own Wi-Fi, end-to-end encrypted. No server in between.", "09-devices", "09-devices"),
     ("10-beta", "Beta", "Write is still in beta. Keep a backup of your library; feedback is welcome.", "02-notes", "02-notes"),
 ]
@@ -140,17 +144,31 @@ DETAILS = [
 ]
 
 
-def details_slide():
+# New in 1.6.7: the smaller things, each built and checked in this release.
+DETAILS_NEW = [
+    ("Text on its rules", "On ruled paper every line of text sits on a rule, as if written there, in notes, books and shared pages."),
+    ("An open book", "Pages meet at the fold and darken into it; covers swing round the spine as stiff boards."),
+    ("Your pour, everywhere", "An ink-pour notebook marks its notes with the most involved part of its own pour."),
+    ("Sharper reading", "Newer on-device text models read half of handwritten words, up from under a third, and screens with glare far better."),
+    ("Backups you can find", "One tap keeps a weekly encrypted backup in Documents › Write backups; no account."),
+    ("Notebooks that fold", "Drag the notes list narrow and it folds under its notebooks, which open like drop-downs."),
+    ("Back goes where you want", "In a book on a phone, one tap makes back go to the list instead."),
+    ("A tour that points true", "The first-run tour lands on what it explains, on tall and wide phones alike."),
+]
+
+
+def details_slide(items=None, title="The small things, done properly.", note="All built into Write today."):
+    items = items or DETAILS
     im = backdrop()
     d = ImageDraw.Draw(im)
     hf = font(SERIF, 72); tf = font(SANS_SEMI, 36); bf = font(SANS, 30); wf = font(SERIF, 40); nf = font(SANS, 24)
     wx, wy = 120 * K, 92 * K
     for part, col in (("Wr", FG), ("i", ACCENT), ("te", FG)):
         d.text((wx, wy), part, font=wf, fill=col); wx += d.textlength(part, font=wf)
-    d.text((120 * K, 210 * K), "The small things, done properly.", font=hf, fill=FG)
+    d.text((120 * K, 210 * K), title, font=hf, fill=FG)
     d.rounded_rectangle([120 * K, 318 * K, 192 * K, 323 * K], radius=3 * K, fill=ACCENT)
     col_w = 1000
-    for i, (t, body) in enumerate(DETAILS):
+    for i, (t, body) in enumerate(items):
         cx = 120 + (i % 2) * (col_w + 120)
         cy = 390 + (i // 2) * 176
         d.ellipse([cx * K, (cy + 14) * K, (cx + 14) * K, (cy + 28) * K], fill=ACCENT)
@@ -158,7 +176,7 @@ def details_slide():
         y = cy + 52
         for line in wrap(d, body, bf, (col_w - 40) * K):
             d.text(((cx + 32) * K, y * K), line, font=bf, fill=MUTED); y += 42
-    d.text((120 * K, (H - 92) * K), "All built into Write today.", font=nf, fill=(96, 96, 104))
+    d.text((120 * K, (H - 92) * K), note, font=nf, fill=(96, 96, 104))
     return im.resize((W, H), Image.LANCZOS).convert("RGB")
 
 
@@ -173,6 +191,8 @@ def main():
         print(name)
     details_slide().save(f"{OUT}/devices/09-details.png", optimize=True)
     alt["09-details"] = "The small things, done properly. " + " ".join(f"{t}: {b}" for t, b in DETAILS)
+    details_slide(DETAILS_NEW, "New, and small.", "New in Write 1.6.7.").save(f"{OUT}/devices/09b-details-1.6.7.png", optimize=True)
+    alt["09b-details-1.6.7"] = "New, and small. " + " ".join(f"{t}: {b}" for t, b in DETAILS_NEW)
     with open(f"{OUT}/alt.json", "w") as f:
         json.dump(alt, f, indent=1)
 

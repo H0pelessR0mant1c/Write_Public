@@ -530,7 +530,8 @@ fun chipTime(ms: Long): String {
 /** Rounds a block's height up to whole ruled lines, so text below always sits on the paper's lines. */
 internal fun Modifier.onLines(pitch: Float) = layout { m, c ->
     val pl = m.measure(c)
-    val h = (kotlin.math.ceil(pl.height / pitch) * pitch).toInt().coerceAtLeast(pitch.toInt())
+    // Whole rules; a pixel or two over (rounding in the text's own measure) doesn't take another line.
+    val h = (kotlin.math.ceil((pl.height - 2f) / pitch).coerceAtLeast(1f) * pitch).toInt()
     layout(pl.width, h) { pl.place(0, 0) }
 }
 
@@ -573,6 +574,8 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
     var menu by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    var shareOpen by remember { mutableStateOf(false) }
+    val simple = LocalSimple.current
     val cols = LocalColumns.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(Icons.back, "Back", onClick = onBack)
@@ -581,9 +584,10 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
         switcher?.showList?.let { show -> IconButton(Icons.layout, "Show the notes list (Esc)", size = 38.dp, onClick = show) }
         Box(Modifier.weight(1f)) {
             // With the list out of sight, the breadcrumb's notebook opens its notes as a drop-down for switching.
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { if (switcher != null) notesMenu = true else moveMenu = true }.padding(horizontal = 8.dp, vertical = 6.dp).testTag("breadcrumb"), verticalAlignment = Alignment.CenterVertically) {
-                if (book != null) { Box(Modifier.size(width = 3.dp, height = 14.dp).background(parseColor(book.color), RoundedCornerShape(2.dp))); Spacer(Modifier.width(7.dp)) }
-                Text(book?.name ?: "Unsorted", style = Type.label, color = p.muted, maxLines = 1)
+            // Simple mode: no notebooks to move between, so the breadcrumb just says where you are.
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !simple || switcher != null) { if (switcher != null) notesMenu = true else moveMenu = true }.padding(horizontal = 8.dp, vertical = 6.dp).testTag("breadcrumb"), verticalAlignment = Alignment.CenterVertically) {
+                if (book != null && !simple) { BookMark(book, Modifier.size(width = 3.dp, height = 14.dp)); Spacer(Modifier.width(7.dp)) }
+                Text(if (simple) "Notes" else book?.name ?: "Unsorted", style = Type.label, color = p.muted, maxLines = 1)
                 Text("  ▸  ", style = Type.small, color = p.muted)
                 Text(ed.title.ifBlank { "New note" }, style = Type.label, color = p.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
@@ -597,21 +601,21 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
                         }
                     }, onClick = { notesMenu = false; if (n.id != ed.id) switcher.open(n.id) })
                 }
-                DropdownMenuItem(text = { Text("Move this note to…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.book, p.muted, 18.dp) },
+                if (!simple) DropdownMenuItem(text = { Text("Move this note to…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.book, p.muted, 18.dp) },
                     onClick = { notesMenu = false; moveMenu = true })
             }
             DropdownMenu(moveMenu, { moveMenu = false }, containerColor = p.s1) {
                 Text("Move to", style = Type.caps, color = p.muted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
                 (listOf<Notebook?>(null) + books.values.sortedBy { it.order }).forEach { b ->
                     DropdownMenuItem(text = { Text(b?.name ?: "Unsorted", color = p.fg, style = Type.body) }, onClick = { moveMenu = false; ed.flush(); ed.setNotebook(b?.id) },
-                        leadingIcon = { Box(Modifier.size(width = 3.dp, height = 14.dp).background(b?.let { parseColor(it.color) } ?: p.line, RoundedCornerShape(2.dp))) })
+                        leadingIcon = { BookMark(b, Modifier.size(width = 3.dp, height = 14.dp)) })
                 }
             }
         }
         if (state.focusMode && !compact && !inWindow) { Pill("Leave focus (Esc)", icon = Icons.focus) { state.focusMode = false }; Spacer(Modifier.width(4.dp)) }
         IconButton(Icons.undo, "Undo", enabled = ed.canUndo, size = 38.dp) { ed.undo() }
         if (!compact) IconButton(Icons.redo, "Redo", enabled = ed.canRedo, size = 38.dp) { ed.redo() }
-        IconButton(Icons.bookOpen, "Read", size = 38.dp, onClick = onRead)
+        if (!simple) IconButton(Icons.bookOpen, "Read", size = 38.dp, onClick = onRead)
         Box {
             IconButton(Icons.more, "More", size = 38.dp) { menu = true }
             DropdownMenu(menu, { menu = false }, containerColor = p.s1) {
@@ -620,6 +624,15 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
                         onClick = { menu = false; f() })
                 if (compact) item("Redo", Icons.redo) { ed.redo() }
                 item(if (ed.note.pinned) "Unpin" else "Pin to the top", Icons.pin) { ed.flush(); ed.setPinned(!ed.note.pinned) }
+                // Simple mode: the few things people use: pin, remind, share, history, copy, delete.
+                if (simple) {
+                    item(if (ed.note.reminder?.done == false) "Change reminder" else "Remind me", Icons.bell, f = onReminder)
+                    item("Share…", Icons.share) { ed.flush(); shareOpen = true }
+                    item("History", Icons.clock) { ed.flush(); historyOpen = true }
+                    item("Copy as text", Icons.copy) { ed.flush(); platform.copyText(Markdown.plain(ed.note)); onNotice("Copied. Clipboard is cleared in 30 seconds.") }
+                    item("Move to Recently deleted", Icons.trash, danger = true, f = onTrash)
+                    return@DropdownMenu
+                }
                 if (!compact && !inWindow) item(if (state.focusMode) "Leave focus mode" else "Focus mode (Ctrl+Shift+F)", Icons.focus) { state.focusMode = !state.focusMode }
                 if (platform.hasWindows && !inWindow) {
                     item("Open in its own window", Icons.window) { ed.flush(); state.openInWindow(ed.id) }
@@ -630,6 +643,7 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
                     item(if (platform.isFullScreen) "Leave full screen (F11)" else "Full screen (F11)", Icons.winMax) { platform.toggleFullScreen() }
                 }
                 item(if (ed.note.reminder?.done == false) "Change reminder" else "Remind me", Icons.bell, f = onReminder)
+                item("Share…", Icons.share) { ed.flush(); shareOpen = true }
                 item("Copy as text", Icons.copy) { ed.flush(); platform.copyText(Markdown.plain(ed.note)); onNotice("Copied. Clipboard is cleared in 30 seconds.") }
                 item("Save as Markdown…", Icons.download) {
                     ed.flush()
@@ -654,6 +668,7 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
             }
         }
     }
+    if (shareOpen) NoteShareSheet(repo, ed.note, book, onClose = { shareOpen = false })
     if (historyOpen) NoteHistorySheet(repo, ed.id, onRestore = { at -> if (ed.restoreVersion(at)) onNotice("Restored. What it was a moment ago is in History too.") }, onClose = { historyOpen = false })
 }
 
@@ -692,6 +707,15 @@ private fun FormatBar(ed: EditorState, compact: Boolean, onNotice: (String) -> U
         .clip(shape).then(if (p.material) Modifier.background(p.s1) else Modifier.border(1.dp, p.line, shape)).padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         val sz = 40.dp
+        // Simple mode: one bar, the things people reach for: a list, a picture, a drawing, scanning text, a reminder.
+        if (LocalSimple.current) {
+            IconButton(Icons.checklist, "List", size = sz, enabled = focusedId != null, modifier = Modifier.testTag("simple-list")) { focusedId?.let(ed::toggleChecklist) }
+            IconButton(Icons.image, if (busy) "Adding…" else "Picture", size = sz, enabled = !busy) { addPicture() }
+            IconButton(Icons.pen, "Draw", size = sz) { val d = Block.Drawing(Rng.id()); ed.insertAfter(focusedId, d, null); ed.inking = d.id }
+            IconButton(Icons.scan, "Scan text", size = sz, onClick = onScan)
+            SimpleRemind(ed, sz, onReminder)
+            return@Row
+        }
         IconButton(Icons.pen, "Draw", size = sz) { val d = Block.Drawing(Rng.id()); ed.insertAfter(focusedId, d, null); ed.inking = d.id }
         if (LocalCanSplit.current) IconButton(Icons.columns, if (ed.split) "Close split" else "Split: write and draw", size = sz, on = ed.split) { if (ed.split) ed.closeSplit() else ed.openSplit() }
         Box {
@@ -754,6 +778,12 @@ fun NoteEditor(state: AppState, ed: EditorState, images: ImageCache, compact: Bo
         state.openNotes += ed.id
         onDispose { state.beforeLock -= hook; state.openNotes -= ed.id; if (state.session?.isOpen == true) ed.flush() }
     }
+    // Simple mode: a new, empty note opens ready to type.
+    val simple = LocalSimple.current
+    LaunchedEffect(ed.id) {
+        val first = ed.blocks.firstOrNull()
+        if (simple && !ed.reading && ed.title.isBlank() && ed.blocks.size == 1 && first is Block.Paragraph && first.text.isEmpty()) ed.pendingFocus = first.id to 0
+    }
     LaunchedEffect(ed.pendingFocus) {
         val (id, at) = ed.pendingFocus ?: return@LaunchedEffect
         val b = ed.blocks.firstOrNull { it.id == id } ?: return@LaunchedEffect
@@ -766,9 +796,12 @@ fun NoteEditor(state: AppState, ed: EditorState, images: ImageCache, compact: Bo
     val ink = PaperStyles.ink(paper, p)
     val family = NoteFonts.family(book?.font)
     val body = Type.body.copy(fontFamily = family, fontSize = (book?.fontSize?.takeIf { it in 10..32 } ?: 15).sp, color = ink)
-    val pitchSp = (body.fontSize.value * 1.6f).sp
-    val pitch = with(density) { pitchSp.toPx() }
-    val line = body.copy(lineHeight = pitchSp)
+    // Rules a whole number of pixels apart, and every line of text exactly one rule tall, so text stays on them.
+    val pitch = Ruled.pitchPx(body.fontSize.value, density)
+    val pitchSp = Ruled.pitchSp(pitch, density)
+    val line = body.copy(lineHeight = pitchSp, lineHeightStyle = Ruled.lineStyle)
+    val titleStyle = Type.title.copy(color = ink, lineHeight = (pitchSp.value * 2).sp, fontSize = (pitchSp.value * 1.12f).sp, lineHeightStyle = Ruled.lineStyle)
+    val titleShift = rememberRuleShift(titleStyle, 2, pitch)
     val marginDp = if (compact) 30.dp else 44.dp
     val ctx = EditorCtx(line, ink, pitch, pitchSp)
 
@@ -779,9 +812,9 @@ fun NoteEditor(state: AppState, ed: EditorState, images: ImageCache, compact: Bo
             Column(Modifier.widthIn(max = 760.dp)) {
                 BasicTextField(
                     ed.title, { ed.title = it.replace("\n", " "); ed.changed() }, singleLine = true, readOnly = ed.reading,
-                    textStyle = Type.title.copy(color = ink, lineHeight = (pitchSp.value * 2).sp, fontSize = (pitchSp.value * 1.12f).sp),
-                    cursorBrush = SolidColor(p.accent), modifier = Modifier.fillMaxWidth().onLines(pitch).testTag("note-title"),
-                    decorationBox = { inner -> Box { if (ed.title.isEmpty()) Text("Title", style = Type.title.copy(lineHeight = (pitchSp.value * 2).sp, fontSize = (pitchSp.value * 1.12f).sp), color = ink.copy(alpha = 0.35f)); inner() } },
+                    textStyle = titleStyle,
+                    cursorBrush = SolidColor(p.accent), modifier = Modifier.fillMaxWidth().onLines(pitch).onRule(titleShift).testTag("note-title"),
+                    decorationBox = { inner -> Box { if (ed.title.isEmpty()) Text("Title", style = titleStyle, color = ink.copy(alpha = 0.35f)); inner() } },
                 )
                 // Meta chips: when, reminder, checklist progress (the concept's `.ed-meta`).
                 Row(Modifier.fillMaxWidth().onLines(pitch).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -821,12 +854,14 @@ private fun BlockView(ed: EditorState, b: Block, images: ImageCache, c: EditorCt
     when (b) {
         is Block.Paragraph -> {
             val style = when (b.style) {
-                ParaStyle.H1 -> Type.h1.copy(color = c.ink, fontSize = (c.pitchSp.value * 0.95f).sp, lineHeight = c.pitchSp * 1.5f)
+                ParaStyle.H1 -> Type.h1.copy(color = c.ink, fontSize = (c.pitchSp.value * 0.95f).sp, lineHeight = c.pitchSp * 2f, lineHeightStyle = Ruled.lineStyle)
                 ParaStyle.H2 -> c.body.copy(fontWeight = FontWeight.Bold, fontSize = c.body.fontSize * 1.08f)
                 ParaStyle.QUOTE -> c.body.copy(fontStyle = FontStyle.Italic, fontFamily = Fonts.display)
                 else -> c.body
             }
-            Row(Modifier.fillMaxWidth()) {
+            // On its rule: a heading takes two rules, everything else one.
+            val shift = rememberRuleShift(style, if (b.style == ParaStyle.H1) 2 else 1, c.pitch)
+            Row(Modifier.fillMaxWidth().onRule(shift)) {
                 when (b.style) {
                     ParaStyle.QUOTE -> { Box(Modifier.width(2.dp).height(pitchDp).background(c.ink.copy(alpha = 0.3f))); Spacer(Modifier.width(12.dp)) }
                     ParaStyle.BULLET -> Text("•", style = c.body, modifier = Modifier.width(18.dp))
@@ -836,7 +871,7 @@ private fun BlockView(ed: EditorState, b: Block, images: ImageCache, c: EditorCt
                 TextBlock(ed, b, style, Modifier.weight(1f))
             }
         }
-        is Block.Check -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        is Block.Check -> Row(Modifier.fillMaxWidth().onRule(rememberRuleShift(c.body, 1, c.pitch)), verticalAlignment = Alignment.Top) {
             Box(Modifier.height(pitchDp).clip(RoundedCornerShape(4.dp)).clickable(enabled = !ed.reading) {
                 ed.toggleCheck(b.id)
             }, contentAlignment = Alignment.Center) { CheckBox(b.done, border = c.ink.copy(alpha = 0.7f)) }
@@ -1169,5 +1204,42 @@ object Adding {
             m
         }
         return if (messages.size == 1) messages[0] else "${items.size.coerceAtMost(20)} items added." + messages.filter { "couldn't" in it }.joinToString(" ", prefix = " ")
+    }
+}
+
+
+/**
+ * Simple mode's reminder button: plain choices (later today, tomorrow morning, Monday) or a date and time of your own,
+ * and Remove when one is set. Each rings once, at that time.
+ */
+@Composable
+private fun SimpleRemind(ed: EditorState, sz: Dp, onPick: () -> Unit) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    val set = ed.note.reminder?.done == false
+    Box {
+        IconButton(Icons.bell, if (set) "Reminder set" else "Remind me", size = sz, on = set, modifier = Modifier.testTag("simple-remind")) { open = true }
+        DropdownMenu(open, { open = false }, containerColor = p.s1) {
+            val zone = java.time.ZoneId.systemDefault()
+            val now = java.time.ZonedDateTime.now(zone)
+            val fmt = DateTimeFormatter.ofPattern("HH:mm")
+            // Later today: 6 pm, or three hours from now (on the hour) once it's past mid-afternoon.
+            val later = if (now.hour < 15) now.withHour(18).withMinute(0).withSecond(0).withNano(0)
+                else now.plusHours(3).withMinute(0).withSecond(0).withNano(0)
+            val tomorrow = now.plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0)
+            val monday = now.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY)).withHour(9).withMinute(0).withSecond(0).withNano(0)
+            @Composable fun choice(label: String, detail: String, at: java.time.ZonedDateTime?, tag: String) = DropdownMenuItem(
+                text = { Column { Text(label, color = p.fg, style = Type.body); Text(detail, color = p.muted, style = Type.small) } },
+                leadingIcon = { Icon(Icons.clock, p.muted, 18.dp) }, modifier = Modifier.testTag(tag),
+                onClick = { open = false; ed.flush(); ed.setReminder(app.write.core.model.Reminder.of(at!!.toInstant().toEpochMilli(), listOf(0))) })
+            if (later.toLocalDate() == now.toLocalDate()) choice("Later today", later.format(fmt), later, "remind-later")
+            choice("Tomorrow morning", tomorrow.format(DateTimeFormatter.ofPattern("EEEE, HH:mm")), tomorrow, "remind-tomorrow")
+            // (On a Sunday, tomorrow morning already is Monday.)
+            if (monday.toLocalDate() != tomorrow.toLocalDate()) choice("Monday", monday.format(DateTimeFormatter.ofPattern("d MMMM, HH:mm")), monday, "remind-monday")
+            DropdownMenuItem(text = { Text("Pick a date and time…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.calendar, p.muted, 18.dp) },
+                onClick = { open = false; onPick() })
+            if (set) DropdownMenuItem(text = { Text("Remove reminder", color = p.danger, style = Type.body) }, leadingIcon = { Icon(Icons.close, p.danger, 18.dp) },
+                onClick = { open = false; ed.flush(); ed.setReminder(null) })
+        }
     }
 }

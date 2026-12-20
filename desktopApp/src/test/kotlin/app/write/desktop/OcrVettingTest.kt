@@ -31,6 +31,10 @@ class OcrVettingTest {
             "hand-vocab.txt" to "trocr-small/vocab.txt", "words-en.txt" to "words-en.txt",
             "handb-enc-q.onnx" to "trocr-base/onnx/encoder_model_quantized.onnx", "handb-dec-q.onnx" to "trocr-base/onnx/decoder_model_quantized.onnx",
             "handb-vocab.txt" to "trocr-base/vocab.txt",
+            "det.onnx" to "v3old/det.onnx", "rec-en.onnx" to "v3old/rec-en.onnx", "dict-en.txt" to "v3old/dict-en.txt",
+            "det-v6t.onnx" to "v6/tiny_det/inference.onnx", "rec-v6t.onnx" to "v6/tiny_rec/inference.onnx", "dict-v6t.txt" to "v6/tiny_rec/dict.txt",
+            "det-v6s.onnx" to "v6/small_det/inference.onnx", "rec-v6s.onnx" to "v6/small_rec/inference.onnx", "dict-v6s.txt" to "v6/small_rec/dict.txt",
+            "det-v6m.onnx" to "v6/medium_det/inference.onnx", "rec-v6m.onnx" to "v6/medium_rec/inference.onnx", "dict-v6m.txt" to "v6/medium_rec/dict.txt",
         ).mapValues { (_, f) -> File(models, f) }.filterValues { it.isFile }
         val load: (String) -> ByteArray? = { n -> extra[n.removePrefix("ocr/")]?.readBytes() ?: res(n) }
         val pins = OnnxOcr.PINNED + extra.mapValues { (_, f) -> sum(f.readBytes()) }
@@ -40,6 +44,7 @@ class OcrVettingTest {
             OnnxOcr(load, { null }, detLimit = limit, rotated = rotated, detFile = det, recFile = rec, dictFile = dict, pinned = pins, bgr = bgr, tiles = tiles, turn = turn,
                 unclip = unclip, endPad = endPad, hand = hand, handBelow = handBelow, wordsFile = words, sideways = sideways)
         val setups = buildList<Pair<String, OnnxOcr>> {
+            add("APP as shipped (PP-OCRv6 small)" to OnnxOcr(load, { null }, pinned = pins))
             add("A v3 det, en v5 rec, RGB, 960, upright (1.6.0)" to ocr(limit = 960, rotated = false))
             add("B v3 det, en v5 rec, RGB, 1920, slanted" to ocr())
             add("C v3 det, en v5 rec, BGR, 1920, slanted" to ocr(bgr = true))
@@ -63,6 +68,18 @@ class OcrVettingTest {
                 add("S P + turn" to ocr(unclip = 1.8f, endPad = 0.4f, hand = h, words = "words-en.txt", turn = true))
                 if ("handb-enc-q.onnx" in extra) add("X sideways + handwriting (TrOCR base, quantised)" to ocr(unclip = 1.8f, endPad = 0.4f, sideways = true, hand = Triple("handb-enc-q.onnx", "handb-dec-q.onnx", "handb-vocab.txt"), words = "words-en.txt"))
                 if ("handb-enc-q.onnx" in extra) add("T N + handwriting (TrOCR base, quantised)" to ocr(unclip = 1.8f, endPad = 0.4f, hand = Triple("handb-enc-q.onnx", "handb-dec-q.onnx", "handb-vocab.txt"), words = "words-en.txt"))
+            }
+            // PP-OCRv6 (June 2026): same detector and reader design, newer and trained on more (screens included).
+            for ((k, label) in listOf("s" to "small", "t" to "tiny", "m" to "medium")) if ("rec-v6$k.onnx" in extra) {
+                add("6${k.uppercase()} v6 $label det + rec, BGR, as U" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.8f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}r v6 $label det + rec, RGB, as U" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", unclip = 1.8f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}u v6 $label det + rec, BGR, unclip 1.5" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.5f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}a v6 $label, BGR, unclip 1.4" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.4f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}b v6 $label, RGB, unclip 1.5" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", unclip = 1.5f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}c v6 $label, BGR, unclip 1.5, ends +0.2" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.5f, endPad = 0.2f, sideways = true))
+                add("6${k.uppercase()}d v6 $label, BGR, unclip 1.6" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.6f, endPad = 0.4f, sideways = true))
+                add("6${k.uppercase()}e v6 $label, BGR, unclip 1.5, 2400" to ocr("det-v6$k.onnx", "rec-v6$k.onnx", "dict-v6$k.txt", bgr = true, unclip = 1.5f, endPad = 0.4f, sideways = true, limit = 2400))
+                add("6${k.uppercase()}3 v3 det + v6 $label rec, BGR, as U" to ocr(rec = "rec-v6$k.onnx", dict = "dict-v6$k.txt", bgr = true, unclip = 1.8f, endPad = 0.4f, sideways = true))
             }
             if ("det-v5m.onnx" in extra && "rec-v5m.onnx" in extra) add("D v5 mobile det + v5 mobile rec (multi), BGR, 1920" to ocr("det-v5m.onnx", "rec-v5m.onnx", "dict-v5.txt", bgr = true))
             if ("rec-v5m.onnx" in extra) add("E v3 det + v5 mobile rec (multi), BGR, 1920" to ocr(rec = "rec-v5m.onnx", dict = "dict-v5.txt", bgr = true))

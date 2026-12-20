@@ -12,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -454,3 +456,39 @@ private fun DrawScope.art(base: Color, finish: String) {
         }
     }
 }
+
+/**
+ * Writing on ruled paper: every line of text sits on a rule, as it would written by hand. The rules are a whole
+ * number of pixels apart (so nothing drifts from them further down the page), every line of text is exactly one rule
+ * tall (no trimming of the first or last line), and each piece of text is moved down so its baseline lands just on
+ * its rule, measured for the font actually in use.
+ */
+object Ruled {
+    val lineStyle = androidx.compose.ui.text.style.LineHeightStyle(
+        androidx.compose.ui.text.style.LineHeightStyle.Alignment.Proportional, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)
+
+    /** The rule spacing for text [fontSp] big: 1.6 lines, rounded to whole pixels. */
+    fun pitchPx(fontSp: Float, d: androidx.compose.ui.unit.Density): Float = kotlin.math.round(fontSp * 1.6f * d.density * d.fontScale).coerceAtLeast(8f)
+
+    /** The same spacing in sp, for a text style's line height. */
+    fun pitchSp(pitchPx: Float, d: androidx.compose.ui.unit.Density): androidx.compose.ui.unit.TextUnit = (pitchPx / (d.density * d.fontScale)).sp
+}
+
+/**
+ * How far to move text in [style] down so its first line's baseline sits on the rule at the bottom of its first
+ * [lines] lines ([pitch] pixels each), with a hair's gap, as ink does on ruled paper.
+ */
+@androidx.compose.runtime.Composable
+fun rememberRuleShift(style: androidx.compose.ui.text.TextStyle, lines: Int, pitch: Float): Float {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val d = LocalDensity.current
+    return androidx.compose.runtime.remember(style, lines, pitch, d) {
+        val r = measurer.measure("Hg", style.copy(lineHeightStyle = Ruled.lineStyle))
+        val fontPx = with(d) { style.fontSize.toPx() }
+        val gap = maxOf(1f, fontPx * 0.05f)
+        lines * pitch - gap - r.firstBaseline
+    }
+}
+
+/** Moves text down by [shift] pixels (from [rememberRuleShift]) without changing how much room it takes. */
+fun Modifier.onRule(shift: Float): Modifier = offset { androidx.compose.ui.unit.IntOffset(0, kotlin.math.round(shift).toInt()) }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,16 @@ object Tours {
         "vault" to listOf(
             TourStep("vault-new", "Your passwords", "Logins, cards, Wi-Fi and PINs, behind a second lock. Write can fill them into apps and sites."),
         ),
+        // Simple mode's own tour: shorter, and only about what's there.
+        "simple-notes" to listOf(
+            TourStep("new-note", "Start a note", "Tap + and type. A list, a picture, a drawing, scanned text or a reminder are one tap away in the note's bar."),
+            TourStep("notes-search", "Find anything", "Search covers every note, including text read from pictures."),
+            TourStep("simple-view", "List or cards", "Switch how your notes look. Settings and the lock are beside it."),
+        ),
+        "simple-planner" to listOf(
+            TourStep("plan-views", "Today and the week", "What's on, your to-dos, a note for the day, and how you're doing for mood and water."),
+            TourStep("plan-add-handle", "Add in one line", "Swipe up here to add a to-do, or an event: “lunch 1pm” also reminds you."),
+        ),
         "devices" to listOf(
             TourStep("pair-code", "Your other devices", "Show a code here and enter it on your other device. They sync over your own Wi-Fi, encrypted end to end; nothing goes through a server."),
         ),
@@ -92,10 +103,13 @@ fun TourHost(state: AppState, part: String?) {
     val step = steps.getOrNull(at) ?: run { done(); return }
     val p = LocalPalette.current
     val density = LocalDensity.current
-    val target = step.target?.let { Tours.targets[it] }?.takeIf { it.width > 0f }
+    // Targets are measured from the window's top-left; the tour may sit lower (below a status bar, say), so they're
+    // moved into the tour's own coordinates. Without this the ring landed one status bar too low on phones.
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val target = step.target?.let { Tours.targets[it] }?.takeIf { it.width > 0f }?.translate(-origin)
     LocalPlatform.current.BackHandler(true) { done() }
     // Taps outside the card do nothing (they don't reach the screen beneath), without merging the card into the backdrop.
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("tour").pointerInput(Unit) { detectTapGestures { } }) {
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInRoot().topLeft }.testTag("tour").pointerInput(Unit) { detectTapGestures { } }) {
         val hole = target?.inflate(with(density) { 6.dp.toPx() })
         Canvas(Modifier.fillMaxSize()) {
             val dim = Path().apply {

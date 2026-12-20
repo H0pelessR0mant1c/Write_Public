@@ -179,14 +179,18 @@ private fun groupOf(n: Note, today: LocalDate): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav: NotesNav, onOpenVault: () -> Unit = {}) {
+fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav: NotesNav, onOpenVault: () -> Unit = {}, onSettings: () -> Unit = {}) {
     val p = LocalPalette.current
+    val simple = LocalSimple.current
+    // Simple mode: one list of every note (no notebooks, no book view); Recently deleted is still there.
+    LaunchedEffect(simple) { if (simple) { if (nav.filter != Filter.Trash) nav.filter = Filter.All; nav.reading = null; nav.shelf = false; nav.studio = null } }
     val platform = LocalPlatform.current
     val repo = session.notes
     val all by repo.notes.collectAsState()
     val books by repo.notebooks.collectAsState()
     nav.compact = compact
     var dialog by remember { mutableStateOf<NotesDialog?>(null) }
+    var sharing by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     /** What "Undo" on the current notice does, if anything. */
     var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -199,7 +203,8 @@ fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav
 
     val filter = nav.filter
     val query = nav.query
-    val sortBy = state.securePrefs.sortBy
+    // Simple mode: newest first, pinned on top, always.
+    val sortBy = if (simple) "edited" else state.securePrefs.sortBy
     val books0 by repo.notebooks.collectAsState()
     val split = state.securePrefs.let { Triple(it.split, it.splitNotebooks, it.side) }
     val list: List<Note> = remember(all, books0, filter, query, sortBy, split) {
@@ -305,7 +310,7 @@ fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav
     val back: () -> Unit = {
         editor?.flush()
         val n = editor?.note
-        if (compact && state.securePrefs.backToBook && n?.notebookId != null && books[n.notebookId] != null && n.blocks.isNotEmpty()) nav.readBook(n.notebookId!!, n.id)
+        if (compact && !simple && state.securePrefs.backToBook && n?.notebookId != null && books[n.notebookId] != null && n.blocks.isNotEmpty()) nav.readBook(n.notebookId!!, n.id)
         else nav.editorOpen = false
     }
     platform.BackHandler(enabled = compact && nav.editorOpen && editor?.inking == null) { back() }
@@ -372,21 +377,24 @@ fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav
                                 NoteAction.Delete -> { if (editor?.id == n.id) editor.flush(); repo.moveToTrash(n.id); notice = "Moved to Recently deleted."; undo = { repo.restore(n.id); notice = "Restored." } }
                                 NoteAction.Pin -> repo.get(n.id)?.let { repo.update(it.copy(pinned = !it.pinned)) }
                                 NoteAction.Window -> { editor?.flush(); state.openInWindow(n.id) }
+                                NoteAction.Share -> { if (editor?.id == n.id) editor.flush(); sharing = n.id }
                                 is NoteAction.Move -> { if (editor?.id == n.id) editor.flush(); repo.get(n.id)?.let { repo.update(it.copy(notebookId = a.book)) }; undo = null; notice = if (a.book == null) "Moved to Unsorted." else "Moved to ${books[a.book]?.name}." }
                             }
                         }, onOpen = { id ->
                             if (id in state.noteWindows || id == state.jotWindow) state.windowToFront = id else { editor?.flush(); nav.open(id) }
                         },
-                            onEmptyTrash = { dialog = NotesDialog.EmptyTrash })
+                            onEmptyTrash = { dialog = NotesDialog.EmptyTrash }, onSettings = onSettings)
                         // The floating pill: draw, new note, scan (the concept's `.fpill`).
                         if (filter != Filter.Trash && nav.peek == null) FabPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                            onDraw = { newNote("ink") }, onNew = { newNote() }, onScan = { nav.scanning = true }, onJot = if (LocalCanSplit.current) ({ newNote("jot") }) else null)
+                            // Simple mode: one big +; drawing and scanning are in the note's own bar.
+                            onDraw = if (simple) null else ({ newNote("ink") }), onNew = { newNote() }, onScan = if (simple) null else ({ nav.scanning = true }),
+                            onJot = if (LocalCanSplit.current && !simple) ({ newNote("jot") }) else null)
                         filed?.let { f -> FiledBar(f, books, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 76.dp),
                             onMove = { book -> repo.get(f.noteId)?.let { repo.update(it.copy(notebookId = book)) }; filed = null; notice = if (book == null) "Left in Unsorted." else "Moved to ${books[book]?.name}." },
                             onVault = { filed = null; onOpenVault() }, onDismiss = { filed = null }) }
                     }
                     if (!compact && showList) {
-                        if (cols != null) ColumnDivider("divider-list", onDrag = cols.onListDrag, onDone = cols.onDone, onReset = cols.onListReset)
+                        if (cols != null) ColumnDivider("divider-list", onDrag = cols.onNotesListDrag, onDone = cols.onDone, onReset = cols.onListReset)
                         else Box(Modifier.width(1.dp).fillMaxHeight().background(p.line))
                     }
                     if (showEditor) Column(Modifier.weight(1f).fillMaxHeight().arrive(nav.selected, if (compact) Arrive.GROW else Arrive.RISE, if (compact) 28.dp else 8.dp)) {
@@ -447,6 +455,7 @@ fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav
             notice?.let { Toast(it, Modifier.align(Alignment.BottomCenter).padding(bottom = if (compact && !nav.fullScreen) 70.dp else 0.dp),
                 action = undo?.let { u -> "Undo" to { u(); undo = null } }) }
             dialog?.let { d -> DialogHost(d, repo, close = { dialog = null }, onDone = { msg -> dialog = null; msg?.let { notice = it } }) }
+            sharing?.let { id -> repo.get(id)?.let { n -> NoteShareSheet(repo, n, n.notebookId?.let { books[it] }, onClose = { sharing = null }) } }
         }
     }
 }
@@ -457,7 +466,8 @@ class FiledSnack(val noteId: String, val filedTo: String?, val because: List<Str
 private fun afterLeaving(state: AppState, repo: NoteRepository, id: String): FiledSnack? {
     val n = repo.get(id)?.takeIf { !it.isTrashed && it.notebookId == null && (it.title.isNotBlank() || it.blocks.isNotEmpty()) } ?: return null
     if (SecretScanner.scan(n).isNotEmpty()) return FiledSnack(id, null, emptyList(), emptyList(), password = true)
-    val mode = state.securePrefs.autoFile
+    // Simple mode has no notebooks to file into; a password spotted in a note is still pointed out.
+    val mode = if (state.simple) "never" else state.securePrefs.autoFile
     if (mode == "never") return null
     val g = AutoFile.train(repo.pages(), repo.notebookList().associate { it.id to it.name })?.guess(n) ?: return null
     val sure = g.sure && mode != "always"
@@ -494,7 +504,7 @@ private fun FiledBar(f: FiledSnack, books: Map<String, Notebook>, modifier: Modi
                     val b = books[id] ?: return@forEach
                     Row(Modifier.height(32.dp).clip(RoundedCornerShape(99.dp)).background(p.onPill.copy(alpha = 0.12f)).clickable { onMove(id) }.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(width = 3.dp, height = 13.dp).background(parseColor(b.color), RoundedCornerShape(2.dp))); Spacer(Modifier.width(7.dp))
+                        BookMark(b, Modifier.size(width = 3.dp, height = 13.dp)); Spacer(Modifier.width(7.dp))
                         Text(b.name, style = Type.label, color = p.onPill, maxLines = 1)
                     }
                 }
@@ -510,11 +520,13 @@ fun lerpColor(a: Color, b: Color, t: Float) = androidx.compose.ui.graphics.lerp(
 @Composable
 private fun NotesList(state: AppState, session: Library.Session, list: List<Note>, books: Map<String, Notebook>, compact: Boolean, nav: NotesNav,
                       searchFocus: FocusRequester, editor: EditorState?, onOpen: (String) -> Unit, onEmptyTrash: () -> Unit,
-                      onAction: (Note, NoteAction) -> Unit = { _, _ -> }) {
+                      onAction: (Note, NoteAction) -> Unit = { _, _ -> }, onSettings: () -> Unit = {}) {
     val p = LocalPalette.current
     val repo = session.notes
     val filter = nav.filter
-    val density = state.uiPrefs.density
+    val simple = LocalSimple.current
+    // Simple mode: a list (title, first line, when) or cards, switched from the header and remembered.
+    val density = if (simple) (if (state.securePrefs.simpleCards) ListDensity.CARDS else ListDensity.COMFORTABLE) else state.uiPrefs.density
     val status = state.sync?.status?.collectAsState()?.value
     val peers by session.devices.peers.collectAsState()
     // Big cards on a phone: a tap pops the note out to read, and you swipe sideways through the others.
@@ -523,7 +535,7 @@ private fun NotesList(state: AppState, session: Library.Session, list: List<Note
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         if (session.integrityEvents.isNotEmpty()) IntegrityBanner(session)
         val title = when (filter) {
-            Filter.All -> "All notes"; Filter.Unsorted -> "Unsorted"; Filter.Trash -> "Recently deleted"
+            Filter.All -> if (simple) "Notes" else "All notes"; Filter.Unsorted -> "Unsorted"; Filter.Trash -> "Recently deleted"
             is Filter.Book -> books[filter.id]?.name ?: "Notebook"
         }
         val count = list.size
@@ -535,7 +547,15 @@ private fun NotesList(state: AppState, session: Library.Session, list: List<Note
         }
         // On a narrow column the notebook's name comes first: "Read through" shrinks to its icon and the count moves under the name.
         val narrow = !compact && (LocalColumns.current?.list ?: Columns.LIST) < 400f
-        Header(title, Modifier.padding(top = 6.dp), note = if (nav.query.isBlank()) "$count · $syncNote" else "$count found", noteBelow = narrow) {
+        if (simple) Header(title, Modifier.padding(top = 6.dp), note = if (nav.query.isBlank()) "$count · $syncNote" else "$count found", noteBelow = narrow,
+            onBack = if (filter == Filter.Trash) ({ nav.show(Filter.All) }) else null) {
+            if (filter == Filter.Trash && list.isNotEmpty()) Pill("Empty", danger = true, onClick = onEmptyTrash)
+            if (compact && filter != Filter.Trash) IconButton(Icons.search, "Search", modifier = Modifier.tourTarget("notes-search"), on = nav.searching, size = 38.dp) { nav.searching = !nav.searching; if (!nav.searching) nav.query = "" }
+            if (filter != Filter.Trash) IconButton(if (state.securePrefs.simpleCards) Icons.list else Icons.grid, if (state.securePrefs.simpleCards) "Show as a list" else "Show as cards",
+                size = 38.dp, modifier = Modifier.testTag("simple-view").tourTarget("simple-view")) { state.updateSecure { it.copy(simpleCards = !it.simpleCards) } }
+            if (compact) IconButton(Icons.gear, "Settings", size = 38.dp, modifier = Modifier.testTag("simple-settings").tourTarget("simple-settings"), onClick = onSettings)
+            if (compact) IconButton(Icons.lock, "Lock now", size = 38.dp) { state.lock() }
+        } else Header(title, Modifier.padding(top = 6.dp), note = if (nav.query.isBlank()) "$count · $syncNote" else "$count found", noteBelow = narrow) {
             if (filter is Filter.Book) books[filter.id]?.let { b ->
                 if (narrow) IconButton(Icons.bookOpen, "Read through", size = 38.dp) { nav.readBook(b.id, null) }
                 else { Tag("Read through", icon = Icons.bookOpen, onClick = { nav.readBook(b.id, null) }); Spacer(Modifier.width(2.dp)) }
@@ -562,16 +582,17 @@ private fun NotesList(state: AppState, session: Library.Session, list: List<Note
                 modifier = Modifier.padding(top = 4.dp, bottom = 4.dp).testTag("search").tourTarget("notes-search").focusRequester(searchFocus))
             LaunchedEffect(nav.searching) { if (nav.searching && compact) runCatching { searchFocus.requestFocus() } }
         }
-        // Notebook chips (the concept's `.fchips`).
-        if (filter != Filter.Trash) Row(Modifier.fillMaxWidth().tourTarget("notebook-chips").horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (simple && filter == Filter.All && nav.query.isBlank()) SimpleBackupAsk(state)
+        // Notebook chips (the concept's `.fchips`). Simple mode has no notebooks.
+        if (filter != Filter.Trash && !simple) Row(Modifier.fillMaxWidth().tourTarget("notebook-chips").horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("All", filter == Filter.All) { nav.show(Filter.All) }
-            repo.notebookList().filter(state::showsBook).forEach { b -> Chip(b.name, filter == Filter.Book(b.id), color = parseColor(b.color)) { nav.show(Filter.Book(b.id)) } }
+            repo.notebookList().filter(state::showsBook).forEach { b -> Chip(b.name, filter == Filter.Book(b.id), color = bookAccent(b)) { nav.show(Filter.Book(b.id)) } }
             Chip("Unsorted", filter == Filter.Unsorted, color = p.muted) { nav.show(Filter.Unsorted) }
             if (compact) Chip("Deleted", false) { nav.show(Filter.Trash) }
         }
         val today = remember { LocalDate.now() }
         // On this day: notes started on today's date in an earlier year.
-        if (filter == Filter.All && nav.query.isBlank()) {
+        if (filter == Filter.All && nav.query.isBlank() && !simple) {
             val past = remember(list, today) {
                 repo.pages().filter {
                     val d = Instant.ofEpochMilli(it.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -603,20 +624,27 @@ private fun NotesList(state: AppState, session: Library.Session, list: List<Note
             grouped.forEach { (g, notes) ->
                 if (g.isNotEmpty()) item(key = "g-$g") { Text(g, style = Type.label.copy(fontSize = Type.small.fontSize), color = p.muted, modifier = Modifier.padding(start = 2.dp, top = 12.dp, bottom = 4.dp)) }
                 if (density == ListDensity.BIG) items(notes, key = { it.id }) { n ->
-                    NoteMenuArea(n, books, n.isTrashed, onAction) { BigNoteCard(n, books[n.notebookId], !compact && n.id == nav.selected) { if (compact && !n.isTrashed) peek = n.id else onOpen(n.id) } }
+                    NoteMenuArea(n, books, n.isTrashed, onAction) { BigNoteCard(n, if (simple) null else books[n.notebookId], !compact && n.id == nav.selected) { if (compact && !n.isTrashed) peek = n.id else onOpen(n.id) } }
                 } else if (density == ListDensity.CARDS) items(notes, key = { it.id }) { n ->
-                    NoteMenuArea(n, books, n.isTrashed, onAction) { NoteCard(n, books[n.notebookId], !compact && n.id == nav.selected) { onOpen(n.id) } }
+                    NoteMenuArea(n, books, n.isTrashed, onAction) { NoteCard(n, if (simple) null else books[n.notebookId], !compact && n.id == nav.selected) { onOpen(n.id) } }
                 } else {
                     item(key = "c-$g") {
                         Group {
                             notes.forEachIndexed { i, n ->
                                 androidx.compose.runtime.key(n.id) {
-                                    NoteMenuArea(n, books, n.isTrashed, onAction) { NoteRow(n, books[n.notebookId], !compact && n.id == nav.selected, density == ListDensity.COMFORTABLE) { onOpen(n.id) } }
+                                    NoteMenuArea(n, books, n.isTrashed, onAction) { NoteRow(n, if (simple) null else books[n.notebookId], !compact && n.id == nav.selected, density == ListDensity.COMFORTABLE) { onOpen(n.id) } }
                                     if (i < notes.size - 1) Hairline()
                                 }
                             }
                         }
                     }
+                }
+            }
+            // Simple mode: Recently deleted, quietly at the end of the list.
+            if (simple && filter == Filter.All && nav.query.isBlank()) item(key = "simple-trash") {
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(10.dp)).clickable { nav.show(Filter.Trash) }.padding(horizontal = 8.dp, vertical = 10.dp).testTag("trash"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.trash, p.muted, 16.dp); Spacer(Modifier.width(8.dp)); Text("Recently deleted", style = Type.small, color = p.muted)
                 }
             }
         }
@@ -671,7 +699,7 @@ private fun NoteRow(n: Note, book: Notebook?, selected: Boolean, comfortable: Bo
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(if (selected) Modifier.background(if (p.material) p.s2 else p.s1) else Modifier)
         .clickable(onClick = onClick).padding(horizontal = if (selected || p.material) 6.dp else 0.dp, vertical = if (comfortable) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(3.dp).height(if (comfortable) 52.dp else 36.dp).background(book?.let { parseColor(it.color) } ?: p.line, RoundedCornerShape(2.dp)))
+        BookMark(book, Modifier.width(3.dp).height(if (comfortable) 52.dp else 36.dp))
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = Type.rowTitle, color = p.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -694,7 +722,7 @@ private fun BigNoteCard(n: Note, book: Notebook?, selected: Boolean, onClick: ()
     Column(Modifier.padding(vertical = 5.dp).fillMaxWidth().clip(shape).background(if (selected) p.s2 else p.s1)
         .then(if (!p.material) Modifier.border(1.dp, p.line, shape) else Modifier).clickable(onClick = onClick).padding(16.dp).testTag("big-card")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(width = 22.dp, height = 4.dp).background(book?.let { parseColor(it.color) } ?: p.line, RoundedCornerShape(2.dp)))
+            BookMark(book, Modifier.size(width = 22.dp, height = 4.dp))
             Spacer(Modifier.width(8.dp))
             Text(listOfNotNull(shortTime(n.updatedAt), book?.name, describe(n).takeIf { it.isNotEmpty() }).joinToString(" · "), style = Type.small, color = p.muted, maxLines = 1, modifier = Modifier.weight(1f))
             TrailingIcon(n)
@@ -718,7 +746,7 @@ private fun NotePeek(notes: List<Note>, start: Int, books: Map<String, Notebook>
             val shape = RoundedCornerShape(22.dp)
             Column(Modifier.fillMaxSize().clip(shape).background(p.bg).border(1.dp, p.line, shape).clickable(indication = null, interactionSource = null) {}.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(width = 22.dp, height = 4.dp).background(book?.let { parseColor(it.color) } ?: p.line, RoundedCornerShape(2.dp)))
+                    BookMark(book, Modifier.size(width = 22.dp, height = 4.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(listOfNotNull(shortTime(n.updatedAt), book?.name).joinToString(" · "), style = Type.small, color = p.muted, modifier = Modifier.weight(1f))
                     Text("${i + 1} of ${notes.size}", style = Type.small, color = p.muted)
@@ -761,18 +789,18 @@ private fun NoteCard(n: Note, book: Notebook?, selected: Boolean, onClick: () ->
 }
 
 @Composable
-private fun FabPill(modifier: Modifier, onDraw: () -> Unit, onNew: () -> Unit, onScan: () -> Unit, onJot: (() -> Unit)? = null) {
+private fun FabPill(modifier: Modifier, onDraw: (() -> Unit)?, onNew: () -> Unit, onScan: (() -> Unit)?, onJot: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(99.dp)
     Row(modifier.shadow(14.dp, shape).clip(shape).background(if (p.material) p.s2 else p.bg)
         .then(if (!p.material) Modifier.border(1.dp, p.line, shape) else Modifier).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(Icons.pen, "New drawing", size = 46.dp, onClick = onDraw)
+        if (onDraw != null) IconButton(Icons.pen, "New drawing", size = 46.dp, onClick = onDraw)
         Box(Modifier.size(52.dp).tourTarget("new-note").clip(CircleShape).background(if (p.material) p.accent else p.pill).clickable(onClick = onNew)
             .semantics { contentDescription = "New note" }, contentAlignment = Alignment.Center) {
             Icon(Icons.plus, if (p.material) p.onAccent else p.onPill, 26.dp)
         }
-        IconButton(Icons.scan, "Scan text", size = 46.dp, onClick = onScan)
+        if (onScan != null) IconButton(Icons.scan, "Scan text", size = 46.dp, onClick = onScan)
         if (onJot != null) IconButton(Icons.columns, "Quick jot: write and draw side by side", size = 46.dp, onClick = onJot)
     }
 }
@@ -890,12 +918,13 @@ sealed interface NoteAction {
     data object Delete : NoteAction
     data object Pin : NoteAction
     data object Window : NoteAction
+    data object Share : NoteAction
     data class Move(val book: String?) : NoteAction
 }
 
 /**
  * Right-click (or a mouse's secondary button on a tablet) on a note in the list: Delete (to Recently deleted, with
- * Undo), Pin, Move to a notebook, Open in its own window.
+ * Undo), Pin, Move to a notebook, Share, Open in its own window.
  */
 @Composable
 private fun NoteMenuArea(n: Note, books: Map<String, Notebook>, trashed: Boolean, onAction: (Note, NoteAction) -> Unit, content: @Composable () -> Unit) {
@@ -924,8 +953,10 @@ private fun NoteMenuArea(n: Note, books: Map<String, Notebook>, trashed: Boolean
             if (!moving) {
                 androidx.compose.material3.DropdownMenuItem(text = { Text(if (n.pinned) "Unpin" else "Pin", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.pin, p.muted, 18.dp) },
                     onClick = { open = false; onAction(n, NoteAction.Pin) })
-                androidx.compose.material3.DropdownMenuItem(text = { Text("Move to notebook…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.book, p.muted, 18.dp) },
+                if (!LocalSimple.current) androidx.compose.material3.DropdownMenuItem(text = { Text("Move to notebook…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.book, p.muted, 18.dp) },
                     onClick = { moving = true })
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Share…", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.share, p.muted, 18.dp) },
+                    onClick = { open = false; onAction(n, NoteAction.Share) }, modifier = Modifier.testTag("note-menu-share"))
                 if (platform.hasWindows) androidx.compose.material3.DropdownMenuItem(text = { Text("Open in its own window", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.layout, p.muted, 18.dp) },
                     onClick = { open = false; onAction(n, NoteAction.Window) })
                 androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = p.danger, style = Type.body) }, leadingIcon = { Icon(Icons.trash, p.danger, 18.dp) },
@@ -933,7 +964,7 @@ private fun NoteMenuArea(n: Note, books: Map<String, Notebook>, trashed: Boolean
             } else {
                 (listOf<Notebook?>(null) + books.values.sortedBy { it.order }).forEach { b ->
                     androidx.compose.material3.DropdownMenuItem(text = { Text(b?.name ?: "Unsorted", color = if (b?.id == n.notebookId) p.accent else p.fg, style = Type.body) },
-                        leadingIcon = { Box(Modifier.size(width = 3.dp, height = 14.dp).background(b?.let { parseColor(it.color) } ?: p.line, RoundedCornerShape(2.dp))) },
+                        leadingIcon = { BookMark(b, Modifier.size(width = 3.dp, height = 14.dp)) },
                         onClick = { open = false; onAction(n, NoteAction.Move(b?.id)) })
                 }
             }

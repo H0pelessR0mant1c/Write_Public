@@ -211,6 +211,11 @@ interface Platform {
     suspend fun pickFolder(): String? = null
     /** A readable name for the folder behind [token]. */
     fun folderLabel(token: String): String = token
+    /**
+     * The ordinary folder backups go to unless you choose another: "Write backups" in this device's Documents, easy to
+     * find in a file manager or File Explorer, no account involved. Null where there isn't one Write can use.
+     */
+    fun defaultBackupFolder(): String? = null
     /** Writes [name] into the folder (to a temporary name first). False if the folder is gone or not writable. */
     fun writeInFolder(token: String, name: String, write: (OutputStream) -> Unit): Boolean = false
     /** File names in the folder. */

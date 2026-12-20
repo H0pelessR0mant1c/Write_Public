@@ -2,10 +2,14 @@ name: Build
 
 # Tests on Linux and Windows, builds Write's Windows installer (Inno Setup) and a portable zip, and builds and lints
 # the Android app (release APKs are signed locally with a key that never enters CI).
+#
+# Action minutes are limited, and Windows minutes count double, so this runs only when a build is released: a push
+# that changes the version (desktopApp/build.gradle.kts, bumped once per release), or by hand from the Actions tab.
+# Everyday pushes run nothing here; the same tests run locally before every push.
 on:
   push:
     branches: ["claude/**", "main"]
-  pull_request:
+    paths: ["desktopApp/build.gradle.kts"]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +17,7 @@ permissions:
 
 jobs:
   test-linux:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       WRITE_SKIP_ANDROID: "1"
@@ -77,13 +82,14 @@ jobs:
           retention-days: 2
           if-no-files-found: error
       - name: Publish to Hugging Face (when HF_TOKEN is set)
-        if: env.HF_TOKEN != '' && github.event_name == 'push'
+        if: env.HF_TOKEN != ''
         shell: pwsh
         run: |
           python -m pip install --quiet "huggingface_hub>=0.30"
           python scripts/publish_windows.py
 
   android:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

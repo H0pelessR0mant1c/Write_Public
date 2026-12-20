@@ -69,6 +69,12 @@ fun SettingsScreen(state: AppState, session: Library.Session, compact: Boolean, 
     val p = LocalPalette.current
     val platform = LocalPlatform.current
     if (page != null) platform.BackHandler(compact) { onPage(null) }
+    // Simple mode: one page of the settings that matter, and the way back to Everything.
+    if (LocalSimple.current) {
+        if (page == SettingsPage.DEVICES) DevicesScreen(state, session, compact, onBack = { onPage(null) })
+        else SimpleSettings(state, session, compact, onPage, onClose = { onTab(Tab.NOTES) })
+        return
+    }
     if (compact) {
         if (page == null) SettingsIndex(state, null, Modifier.fillMaxSize().arrive(Unit, Arrive.FROM_LEFT, 6.dp), onPage)
         else if (page == SettingsPage.DEVICES) DevicesScreen(state, session, true, onBack = { onPage(null) })
@@ -108,8 +114,87 @@ private fun SettingsIndex(state: AppState, selected: SettingsPage?, modifier: Mo
                 }
             }
         }
+        Spacer(Modifier.height(14.dp))
+        Group {
+            SettingRow("Simple mode", detail = "Just notes and to-dos, nothing to tune. Your notebooks and everything else stay as they are, hidden.") {
+                Box(Modifier.testTag("to-simple")) { Pill("Switch") { state.updateSecure { it.copy(mode = "simple") } } }
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Text("Write $VERSION · beta", style = Type.small, color = p.muted)
+    }
+}
+
+/**
+ * Simple mode's settings: one page, only what matters there. How Write looks (light or dark), unlocking, the optional
+ * tabs, backups, your devices, reminders on the lock screen, note history, the tour, and the way back to Everything.
+ * Everything else keeps its value, unchanged, while Simple mode is on.
+ */
+@Composable
+private fun SimpleSettings(state: AppState, session: Library.Session, compact: Boolean, onPage: (SettingsPage?) -> Unit, onClose: () -> Unit) {
+    val p = LocalPalette.current
+    val prefs = state.securePrefs
+    val ui = state.uiPrefs
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (compact) 16.dp else 32.dp, vertical = 8.dp).testTag("simple-settings-page")) {
+        Column(Modifier.widthIn(max = 620.dp)) {
+            // On a phone Settings is reached from the header, so it has its own way back.
+            Header("Settings", onBack = if (compact) onClose else null)
+            SectionLabel("Look")
+            val (theme, _) = ui.effective()
+            Segmented(listOf(ThemeName.PAPER to "Light", ThemeName.BLACK to "Dark", ThemeName.SYSTEM to "Automatic"), if (theme == ThemeName.DIM) ThemeName.BLACK else theme, fill = true) { t ->
+                state.setUi { it.copy(theme = t) }
+            }
+            SectionLabel("Tabs")
+            Group {
+                SettingRow("Vault", detail = "Passwords, cards and Wi-Fi behind a second lock, and autofill.") {
+                    Box(Modifier.testTag("simple-vault")) { Switch(prefs.simpleVault) { v -> state.updateSecure { it.copy(simpleVault = v) } } }
+                }
+                SettingRow("Planner", detail = "Today and the week: what's on, to-dos, a note for the day, mood and water.") {
+                    Box(Modifier.testTag("simple-planner")) { Switch(prefs.simplePlanner) { v -> state.updateSecure { it.copy(simplePlanner = v) } } }
+                }
+            }
+            SectionLabel("Lock automatically after")
+            Segmented(listOf(1, 5, 15, 30, 60).map { it to "$it min" }, prefs.autoLockMinutes, fill = true) { state.setAutoLock(it) }
+            SectionLabel("Unlocking")
+            SecuritySettings(state, session)
+            SectionLabel("Reminders")
+            Group {
+                SettingRow("Show note titles", detail = "On the lock screen and your watch. Off: they just say “Write reminder”.") {
+                    Switch(prefs.reminderTitles) { v -> state.updateSecure { it.copy(reminderTitles = v) }; state.refreshReminders() }
+                }
+            }
+            SectionLabel("Your devices")
+            Group {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPage(SettingsPage.DEVICES) }.padding(horizontal = 6.dp, vertical = 12.dp).testTag("settings-devices"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.laptop, p.fg, 20.dp); Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Sync", style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = p.fg)
+                        Text("Between your own phone and computer, over your Wi-Fi. No account, no server.", style = Type.small, color = p.muted)
+                    }
+                    Icon(Icons.chevronRight, p.muted, 18.dp)
+                }
+            }
+            SectionLabel("Backups")
+            BackupSection(state, session)
+            SectionLabel("Note history")
+            HistorySettings(state, session)
+            SectionLabel("Tour")
+            Group {
+                SettingRow("Show the tour again", detail = "The short tour appears again the next time you open each part.") {
+                    Pill(if (prefs.toursSeen.isEmpty()) "Will show" else "Show again", enabled = prefs.toursSeen.isNotEmpty()) { state.updateSecure { it.copy(toursSeen = emptySet()) } }
+                }
+            }
+            SectionLabel("Everything")
+            Group {
+                SettingRow("Switch to Everything", detail = "Notebooks, the full planner, the vault and every setting. Nothing in your notes changes.") {
+                    Box(Modifier.testTag("to-everything")) { Pill("Switch") { state.updateSecure { it.copy(mode = "everything") } } }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Write $VERSION · beta · encrypted on this device, no account, no server.", style = Type.small, color = p.muted)
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -303,7 +388,7 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
     }
 }
 
-const val VERSION = "1.6.6"
+const val VERSION = "1.6.7"
 
 /**
  * Anything that would stop reminders from appearing (notifications off, alarms not allowed, battery saving), each with
@@ -445,8 +530,8 @@ private fun BackupSection(state: AppState, session: Library.Session) {
     if (platform.canPickFolder) {
         SectionLabel("Automatic backups")
         val folder = prefs.autoBackupFolder
-        Text(if (folder == null) "Write can save a backup to a folder you choose (a USB drive, an SD card or a folder your own PC syncs) while it's open. " +
-            "Nothing is uploaded anywhere by Write."
+        Text(if (folder == null) "Write can save an encrypted backup every week, to Documents › Write backups on this device or a folder you choose " +
+            "(a USB drive, an SD card or a folder your own PC syncs), while it's open. Nothing is uploaded anywhere by Write."
             else "Saving to “${remember(folder) { platform.folderLabel(folder) }}”. " +
                 (if (prefs.lastAutoBackup > 0) "Last backup ${date(prefs.lastAutoBackup)}. " else "No backup yet. ") +
                 "Backups run while Write is unlocked; the oldest beyond the number kept are deleted.",
@@ -459,8 +544,16 @@ private fun BackupSection(state: AppState, session: Library.Session) {
             Segmented(listOf(3, 5, 10, 30).map { it to "Keep $it" }, prefs.autoBackupKeep, fill = true) { k -> state.updateSecure { it.copy(autoBackupKeep = k) } }
             Spacer(Modifier.height(8.dp))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill(if (folder == null) "Choose a folder…" else "Change folder…", on = folder == null) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // The ordinary folder, no questions: Documents › Write backups on this device.
+            val docs = remember { platform.defaultBackupFolder() }
+            if (folder == null && docs != null) Pill("Use Documents › Write backups", on = true) {
+                scope.launch {
+                    state.updateSecure { it.copy(autoBackupFolder = docs, lastAutoBackup = 0, autoBackupError = null) }
+                    state.autoBackupIfDue(force = true)?.let { e -> msg = e to true } ?: run { msg = "Automatic backups are on. The first one is in Documents › Write backups." to false }
+                }
+            }
+            Pill(if (folder == null) "Choose a folder…" else "Change folder…", on = folder == null && docs == null) {
                 scope.launch {
                     val t = platform.pickFolder() ?: return@launch
                     state.updateSecure { it.copy(autoBackupFolder = t, lastAutoBackup = 0, autoBackupError = null) }

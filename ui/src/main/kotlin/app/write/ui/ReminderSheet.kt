@@ -207,7 +207,7 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
                             val b = books.firstOrNull { it.id == book }
                             Row(Modifier.clip(RoundedCornerShape(99.dp)).background(p.s1).clickable { open = true }.padding(horizontal = 12.dp, vertical = 8.dp).testTag("reminder-notebook"),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                if (b != null) { Box(Modifier.size(width = 3.dp, height = 14.dp).background(parseColor(b.color), RoundedCornerShape(2.dp))); Spacer(Modifier.width(7.dp)) }
+                                if (b != null) { BookMark(b, Modifier.size(width = 3.dp, height = 14.dp)); Spacer(Modifier.width(7.dp)) }
                                 else { Icon(Icons.book, p.muted, 16.dp); Spacer(Modifier.width(6.dp)) }
                                 Text(b?.name ?: "Notebook", style = Type.label, color = if (b != null) p.fg else p.muted, maxLines = 1)
                                 Icon(Icons.chevronDown, p.muted, 16.dp)
@@ -215,7 +215,7 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
                             DropdownMenu(open, { open = false }, containerColor = p.s1) {
                                 DropdownMenuItem(text = { Text("None", color = p.fg, style = Type.body) }, onClick = { open = false; book = null })
                                 books.forEach { b -> DropdownMenuItem(text = { Text(b.name, color = p.fg, style = Type.body) }, onClick = { open = false; book = b.id },
-                                    leadingIcon = { Box(Modifier.size(width = 3.dp, height = 14.dp).background(parseColor(b.color), RoundedCornerShape(2.dp))) }) }
+                                    leadingIcon = { BookMark(b, Modifier.size(width = 3.dp, height = 14.dp)) }) }
                             }
                         }
                         Spacer(Modifier.weight(1f))

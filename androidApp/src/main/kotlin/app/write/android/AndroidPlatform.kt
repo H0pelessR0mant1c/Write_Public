@@ -147,7 +147,29 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         t to android.provider.DocumentsContract.getTreeDocumentId(t)
     }.getOrNull()
 
+    // ---- The default backup folder: Documents/Write backups, through Android's shared storage (Android 10+). Write
+    // can add, list and delete its own files there without any storage permission. Token: "documents:".
+    private val docsToken = "documents:"
+    private val docsPath = android.os.Environment.DIRECTORY_DOCUMENTS + "/Write backups/"
+    private val docsUri get() = android.provider.MediaStore.Files.getContentUri("external")
+
+    override fun defaultBackupFolder(): String? = if (android.os.Build.VERSION.SDK_INT >= 29) docsToken else null
+
+    /** Write's own files in Documents/Write backups: name to id. */
+    private fun docsChildren(): List<Pair<String, Long>> {
+        if (android.os.Build.VERSION.SDK_INT < 29) return emptyList()
+        val out = ArrayList<Pair<String, Long>>()
+        runCatching {
+            resolver.query(docsUri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(docsPath), null)?.use { c ->
+                while (c.moveToNext()) { val n = c.getString(0); if (n != null) out += n to c.getLong(1) }
+            }
+        }
+        return out
+    }
+
     override fun folderLabel(token: String): String {
+        if (token == docsToken) return "Documents › Write backups"
         val (t, id) = tree(token) ?: return "folder"
         return runCatching {
             resolver.query(android.provider.DocumentsContract.buildDocumentUriUsingTree(t, id),
@@ -166,9 +188,28 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         return out
     }
 
-    override fun listFolder(token: String): List<String> = children(token).map { it.first }
+    override fun listFolder(token: String): List<String> = if (token == docsToken) docsChildren().map { it.first } else children(token).map { it.first }
 
     override fun writeInFolder(token: String, name: String, write: (OutputStream) -> Unit): Boolean {
+        if (token == docsToken) {
+            if (android.os.Build.VERSION.SDK_INT < 29) return false
+            // Written as "pending" (hidden) first, shown only once complete, so a half-written backup never appears.
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, docsPath)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(docsUri, values) ?: return false
+            try {
+                (resolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("can't write")).use(write)
+                resolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+            return true
+        }
         val (t, id) = tree(token) ?: return false
         val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(t, id)
         val doc = try { android.provider.DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name) } catch (_: Exception) { null } ?: return false
@@ -182,6 +223,10 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     }
 
     override fun deleteInFolder(token: String, name: String) {
+        if (token == docsToken) {
+            docsChildren().filter { it.first == name }.forEach { (_, id) -> runCatching { resolver.delete(android.content.ContentUris.withAppendedId(docsUri, id), null, null) } }
+            return
+        }
         val (t, _) = tree(token) ?: return
         children(token).filter { it.first == name }.forEach { (_, d) ->
             runCatching { android.provider.DocumentsContract.deleteDocument(resolver, android.provider.DocumentsContract.buildDocumentUriUsingTree(t, d)) }

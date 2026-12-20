@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,11 +56,14 @@ import androidx.compose.ui.unit.sp
 import app.write.core.export.Pdf
 import app.write.core.model.Block
 import app.write.core.model.Note
+import app.write.core.model.Notebook
+import app.write.core.model.ParaStyle
 import app.write.core.model.PlannerSetup
 import app.write.core.model.Reminder
 import app.write.core.model.Tracker
 import app.write.core.model.TrackerCatalogue
 import app.write.core.model.TrackerKind
+import app.write.core.notes.NoteRepository
 import app.write.core.notes.Planner
 import app.write.core.scan.FoundBill
 import app.write.core.scan.FoundList
@@ -78,7 +83,38 @@ import java.util.Locale
 // ---------------------------------------------------------------- what a day says, for sharing and the widget
 
 /** One line of a shared page or the widget. */
-class PageLine(val text: String, val kind: Kind) { enum class Kind { TITLE, SUB, HEAD, BODY, TODO, DONE } }
+/**
+ * One line of a page to share. [cells] are a table row's cells (ROW, HEADROW); [picture] is a picture (PICTURE), with
+ * [text] as its caption.
+ */
+class PageLine(val text: String, val kind: Kind, val cells: List<String> = emptyList(), val picture: ImageBitmap? = null) {
+    enum class Kind { TITLE, SUB, HEAD, BODY, TODO, DONE, H1, H2, QUOTE, BULLET, ROW, HEADROW, PICTURE }
+}
+
+/** A note as lines to share: its title, text, lists, checklists, tables and pictures ([picture] decodes one). */
+fun noteLines(n: Note, picture: (String) -> ImageBitmap?): List<PageLine> = buildList {
+    add(PageLine(n.title.ifBlank { "Untitled" }, PageLine.Kind.TITLE))
+    var number = 0
+    for (b in n.blocks) {
+        if (!(b is Block.Paragraph && b.style == ParaStyle.NUMBERED)) number = 0
+        when (b) {
+            is Block.Paragraph -> when (b.style) {
+                ParaStyle.H1 -> add(PageLine(b.text, PageLine.Kind.H1))
+                ParaStyle.H2 -> add(PageLine(b.text, PageLine.Kind.H2))
+                ParaStyle.QUOTE -> add(PageLine(b.text, PageLine.Kind.QUOTE))
+                ParaStyle.BULLET -> add(PageLine("•  " + b.text, PageLine.Kind.BULLET))
+                ParaStyle.NUMBERED -> { number++; add(PageLine("$number.  " + b.text, PageLine.Kind.BULLET)) }
+                ParaStyle.BODY -> add(PageLine(b.text, PageLine.Kind.BODY))
+            }
+            is Block.Check -> add(PageLine(b.text, if (b.done) PageLine.Kind.DONE else PageLine.Kind.TODO))
+            is Block.Table -> b.rows.forEachIndexed { i, r -> add(PageLine("", if (i == 0 && b.header) PageLine.Kind.HEADROW else PageLine.Kind.ROW, cells = r)) }
+            is Block.Image -> picture(b.blob)?.let { add(PageLine(b.caption, PageLine.Kind.PICTURE, picture = it)) }
+                ?: add(PageLine("[Picture" + (if (b.caption.isNotBlank()) ": ${b.caption}" else "") + "]", PageLine.Kind.SUB))
+            is Block.Attachment -> add(PageLine("[File: ${b.name}]", PageLine.Kind.SUB))
+            else -> {}
+        }
+    }
+}
 
 /** A tracker's value as a few words ("1.25 of 2 L", "Good", "7 h 15"), or null if nothing was recorded. */
 fun trackerText(t: Tracker, page: Note?, pages: Map<LocalDate, Note>, date: LocalDate, setup: PlannerSetup): String? {
@@ -131,13 +167,29 @@ fun dayLines(page: Note?, pages: Map<LocalDate, Note>, schedule: List<Note>, dat
 }
 
 fun plainText(lines: List<PageLine>): String = lines.joinToString("\n") { l ->
-    when (l.kind) { PageLine.Kind.HEAD -> "\n" + l.text.uppercase(); PageLine.Kind.TODO -> "☐ " + l.text; PageLine.Kind.DONE -> "☑ " + l.text; else -> l.text }
+    when (l.kind) {
+        PageLine.Kind.HEAD -> "\n" + l.text.uppercase()
+        PageLine.Kind.H1, PageLine.Kind.H2 -> "\n" + l.text
+        PageLine.Kind.TODO -> "☐ " + l.text
+        PageLine.Kind.DONE -> "☑ " + l.text
+        PageLine.Kind.QUOTE -> "> " + l.text
+        PageLine.Kind.ROW, PageLine.Kind.HEADROW -> l.cells.joinToString(" | ")
+        PageLine.Kind.PICTURE -> "[Picture" + (if (l.text.isNotBlank()) ": ${l.text}" else "") + "]"
+        else -> l.text
+    }
 }.trim()
 
 // ---------------------------------------------------------------- sharing
 
-/** Draws [lines] on a page of [paper] in [font], [width] pixels wide. */
-fun renderPage(measurer: TextMeasurer, lines: List<PageLine>, paper: PaperStyle, font: FontFamily, width: Int = 1240): ImageBitmap {
+/** Draws [lines] on one page of [paper] in [font], [width] pixels wide, as tall as they need. */
+fun renderPage(measurer: TextMeasurer, lines: List<PageLine>, paper: PaperStyle, font: FontFamily, width: Int = 1240): ImageBitmap =
+    renderPages(measurer, lines, paper, font, width, null).first()
+
+/**
+ * Draws [lines] on pages of [paper] in [font], [width] pixels wide. With [pageHeight], they're split into pages that
+ * tall (never through a line); without, one page as tall as they need.
+ */
+fun renderPages(measurer: TextMeasurer, lines: List<PageLine>, paper: PaperStyle, font: FontFamily, width: Int = 1240, pageHeight: Int? = null): List<ImageBitmap> {
     val margin = 96f
     val inner = (width - 2 * margin).toInt()
     val ink = paper.ink
@@ -147,36 +199,120 @@ fun renderPage(measurer: TextMeasurer, lines: List<PageLine>, paper: PaperStyle,
         PageLine.Kind.TITLE -> TextStyle(fontFamily = Fonts.display, fontSize = 56.sp, lineHeight = 66.sp, color = ink)
         PageLine.Kind.SUB -> TextStyle(fontFamily = font, fontSize = 28.sp, color = muted)
         PageLine.Kind.HEAD -> TextStyle(fontFamily = font, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, color = muted)
+        PageLine.Kind.H1 -> TextStyle(fontFamily = font, fontSize = 44.sp, lineHeight = 54.sp, fontWeight = FontWeight.Bold, color = ink)
+        PageLine.Kind.H2 -> TextStyle(fontFamily = font, fontSize = 38.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold, color = ink)
+        PageLine.Kind.QUOTE -> TextStyle(fontFamily = font, fontSize = 34.sp, lineHeight = 46.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = muted)
         PageLine.Kind.DONE -> TextStyle(fontFamily = font, fontSize = 34.sp, lineHeight = 46.sp, color = muted, textDecoration = TextDecoration.LineThrough)
+        PageLine.Kind.ROW -> TextStyle(fontFamily = font, fontSize = 28.sp, lineHeight = 38.sp, color = ink)
+        PageLine.Kind.HEADROW -> TextStyle(fontFamily = font, fontSize = 28.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, color = ink)
+        PageLine.Kind.PICTURE -> TextStyle(fontFamily = font, fontSize = 26.sp, lineHeight = 34.sp, color = muted)
         else -> TextStyle(fontFamily = font, fontSize = 34.sp, lineHeight = 46.sp, color = ink)
     }
-    val laid = lines.map { l ->
-        val box = l.kind == PageLine.Kind.TODO || l.kind == PageLine.Kind.DONE
-        val text = if (l.kind == PageLine.Kind.HEAD) l.text.uppercase() else l.text
-        Triple(l, measurer.measure(text, style(l.kind), constraints = Constraints(maxWidth = inner - if (box) 60 else 0), density = density), box)
+    // On ruled paper the text sits on the rules, as in the editor: rules a whole number of pixels apart, every line of
+    // text one rule tall (titles and headings two), each baseline on its rule, and everything else taking whole rules.
+    val ruled = paper.pattern == "lined" || paper.pattern == "cornell"
+    val pitch = 54f
+    fun rules(k: PageLine.Kind) = if (k == PageLine.Kind.TITLE || k == PageLine.Kind.H1) 2 else 1
+    fun styleFor(k: PageLine.Kind): TextStyle = style(k).let { st ->
+        if (!ruled) st else st.copy(lineHeight = (pitch * rules(k)).sp, lineHeightStyle = Ruled.lineStyle)
     }
-    fun gap(k: PageLine.Kind) = when (k) { PageLine.Kind.HEAD -> 44f; PageLine.Kind.TITLE -> 0f; else -> 10f }
-    val height = (margin * 2 + laid.sumOf { (l, m, _) -> (gap(l.kind) + m.size.height).toDouble() } + 40).toInt().coerceAtLeast((width * 1.2f).toInt())
-    val bmp = ImageBitmap(width, height)
-    CanvasDrawScope().draw(density, LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bmp), Size(width.toFloat(), height.toFloat())) {
-        drawRect(paper.page)
-        var y = margin
-        for ((l, m, box) in laid) {
-            y += gap(l.kind)
-            if (box) {
-                val s = 30f; val top = y + (m.firstBaseline - s) / 2f + 2f
-                drawRoundRect(if (l.kind == PageLine.Kind.DONE) muted else ink, Offset(margin, top), Size(s, s), androidx.compose.ui.geometry.CornerRadius(6f),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
-                if (l.kind == PageLine.Kind.DONE) drawLine(muted, Offset(margin + 7f, top + 15f), Offset(margin + 13f, top + 22f), 3f).also { drawLine(muted, Offset(margin + 13f, top + 22f), Offset(margin + 24f, top + 8f), 3f) }
+    /** How far down to draw text so its first baseline sits on the rule [n] rules below where it starts. */
+    fun onRule(m: androidx.compose.ui.text.TextLayoutResult, n: Int, fontPx: Float) = if (!ruled) 0f else n * pitch - maxOf(1f, fontPx * 0.05f) - m.firstBaseline
+    fun snap(h: Float) = if (!ruled) h else kotlin.math.ceil((h - 2f) / pitch).coerceAtLeast(1f) * pitch
+    val maxPic = (pageHeight?.let { it - 2 * margin - 80f } ?: (inner * 1.4f))
+    /** One laid-out line: its height and how to draw it at a given top. */
+    class Item(val line: PageLine, val height: Float, val draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Float) -> Unit)
+    val items = lines.map { l ->
+        val st = styleFor(l.kind)
+        val fontPx = st.fontSize.value
+        when (l.kind) {
+            PageLine.Kind.ROW, PageLine.Kind.HEADROW -> {
+                val n = l.cells.size.coerceAtLeast(1)
+                val colW = inner / n
+                val ms = l.cells.map { c -> measurer.measure(c, st, constraints = Constraints(maxWidth = (colW - 24).coerceAtLeast(10)), density = density) }
+                val h = if (ruled) snap((ms.maxOfOrNull { it.size.height } ?: 0).toFloat()) else (ms.maxOfOrNull { it.size.height } ?: 0) + 20f
+                Item(l, h) { y ->
+                    ms.forEachIndexed { i, m -> drawText(m, topLeft = Offset(margin + i * colW + 12f, y + if (ruled) onRule(m, 1, fontPx) else 10f)) }
+                    // On ruled paper the rules already part the rows; only the header gets its own line.
+                    if (!ruled || l.kind == PageLine.Kind.HEADROW)
+                        drawLine(ink.copy(alpha = if (l.kind == PageLine.Kind.HEADROW) 0.6f else 0.18f), Offset(margin, y + h), Offset(margin + colW * n, y + h), if (l.kind == PageLine.Kind.HEADROW) 2.5f else 1.5f)
+                }
             }
-            drawText(m, topLeft = Offset(margin + if (box) 60f else 0f, y))
-            y += m.size.height
+            PageLine.Kind.PICTURE -> {
+                val pic = l.picture!!
+                val sc = minOf(inner.toFloat() / pic.width, maxPic / pic.height, 2f)
+                val w = (pic.width * sc).toInt().coerceAtLeast(1); val ph = (pic.height * sc).toInt().coerceAtLeast(1)
+                val cap = l.text.takeIf { it.isNotBlank() }?.let { measurer.measure(it, st, constraints = Constraints(maxWidth = inner), density = density) }
+                // On ruled paper a picture takes whole rules, its caption on the rule below it.
+                val picH = if (ruled) snap(ph.toFloat()) else ph.toFloat()
+                Item(l, picH + (cap?.let { if (ruled) snap(it.size.height.toFloat()) else it.size.height + 10f } ?: 0f)) { y ->
+                    drawImage(pic, srcOffset = androidx.compose.ui.unit.IntOffset.Zero, srcSize = androidx.compose.ui.unit.IntSize(pic.width, pic.height),
+                        dstOffset = androidx.compose.ui.unit.IntOffset((margin + (inner - w) / 2f).toInt(), y.toInt()), dstSize = androidx.compose.ui.unit.IntSize(w, ph))
+                    cap?.let { drawText(it, topLeft = Offset(margin, if (ruled) y + picH + onRule(it, 1, fontPx) else y + ph + 10f)) }
+                }
+            }
+            else -> {
+                val box = l.kind == PageLine.Kind.TODO || l.kind == PageLine.Kind.DONE
+                val quote = l.kind == PageLine.Kind.QUOTE
+                val text = if (l.kind == PageLine.Kind.HEAD) l.text.uppercase() else l.text
+                val indent = if (box) 60 else if (quote) 36 else 0
+                val m = measurer.measure(text, st, constraints = Constraints(maxWidth = inner - indent), density = density)
+                val sh = onRule(m, rules(l.kind), fontPx)
+                Item(l, snap(m.size.height.toFloat())) { y0 ->
+                    val y = y0 + sh
+                    if (box) {
+                        // On ruled paper the box rests on the line, like the text beside it.
+                        val s = 30f; val top = if (ruled) y + m.firstBaseline - s + 1f else y + (m.firstBaseline - s) / 2f + 2f
+                        drawRoundRect(if (l.kind == PageLine.Kind.DONE) muted else ink, Offset(margin, top), Size(s, s), androidx.compose.ui.geometry.CornerRadius(6f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+                        if (l.kind == PageLine.Kind.DONE) drawLine(muted, Offset(margin + 7f, top + 15f), Offset(margin + 13f, top + 22f), 3f).also { drawLine(muted, Offset(margin + 13f, top + 22f), Offset(margin + 24f, top + 8f), 3f) }
+                    }
+                    if (quote) drawLine(muted, Offset(margin + 6f, y + 4f), Offset(margin + 6f, y + m.size.height - 4f), 4f)
+                    drawText(m, topLeft = Offset(margin + indent, y))
+                }
+            }
         }
-        drawText(measurer.measure("Write", TextStyle(fontFamily = Fonts.display, fontSize = 22.sp, color = muted), density = density),
-            topLeft = Offset(width - margin - 70f, height - margin / 2f - 24f))
     }
-    return bmp
+    fun gap(k: PageLine.Kind) = if (ruled) when (k) {
+        // Whole rules: a blank line before headings, pictures and tables.
+        PageLine.Kind.HEAD, PageLine.Kind.H1, PageLine.Kind.H2, PageLine.Kind.PICTURE, PageLine.Kind.HEADROW -> pitch; else -> 0f
+    } else when (k) {
+        PageLine.Kind.HEAD -> 44f; PageLine.Kind.H1 -> 40f; PageLine.Kind.H2 -> 30f; PageLine.Kind.TITLE -> 0f
+        PageLine.Kind.PICTURE, PageLine.Kind.QUOTE -> 24f; PageLine.Kind.ROW -> 0f; PageLine.Kind.HEADROW -> 20f; else -> 10f
+    }
+    // Where writing starts: on ruled paper, on the rule grid.
+    val start = if (ruled) pitch * 2 else margin
+    // Split into pages: a line that doesn't fit goes to the next page, never cut through.
+    val pages = mutableListOf(mutableListOf<Pair<Item, Float>>())
+    var y = start
+    for (it in items) {
+        val g = if (pages.last().isEmpty()) 0f else gap(it.line.kind)
+        if (pageHeight != null && pages.last().isNotEmpty() && y + g + it.height > pageHeight - margin) { pages += mutableListOf<Pair<Item, Float>>(); y = start }
+        else y += g
+        pages.last() += it to y
+        y += it.height
+    }
+    val mark = measurer.measure("Write", TextStyle(fontFamily = Fonts.display, fontSize = 22.sp, color = muted), density = density)
+    return pages.mapIndexed { i, page ->
+        val bottom = page.lastOrNull()?.let { (it2, top) -> top + it2.height } ?: margin
+        val height = pageHeight ?: (bottom + margin + 40).toInt().coerceAtLeast((width * 1.2f).toInt())
+        val bmp = ImageBitmap(width, height)
+        CanvasDrawScope().draw(density, LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bmp), Size(width.toFloat(), height.toFloat())) {
+            if (ruled) drawSheet(paper, pitch, top = start, marginX = margin - 20f) else drawRect(paper.page)
+            page.forEach { (item, top) -> item.draw(this, top) }
+            if (pages.size > 1) drawText(measurer.measure("${i + 1} / ${pages.size}", TextStyle(fontFamily = font, fontSize = 22.sp, color = muted), density = density),
+                topLeft = Offset(margin, height - margin / 2f - 24f))
+            drawText(mark, topLeft = Offset(width - margin - 70f, height - margin / 2f - 24f))
+        }
+        bmp
+    }
 }
+
+/** The paper a share starts on: the notebook's own if it's offered (a ruled notebook shares ruled), else Ivory. */
+fun sharePaperFor(book: Notebook?): String = PaperStyles.of(book).key.takeIf { k -> sharePapers().any { it.key == k } } ?: "ivory"
+
+/** The papers offered for sharing: the plain ones, the ruled ones and a few coloured. */
+private fun sharePapers() = PaperStyles.all.filter { it.pattern == "plain" || it.key in setOf("lined", "college", "kraft", "midnight", "sage", "slate") }.distinctBy { it.key }
 
 private fun ImageBitmap.argb(): Argb { val px = IntArray(width * height); readPixels(px); return Argb(width, height, px) }
 
@@ -185,28 +321,34 @@ private fun ImageBitmap.argb(): Argb { val px = IntArray(width * height); readPi
  * device (or, on Android, passed to an app you pick). Write never uploads it. Private trackers stay out unless included.
  */
 @Composable
-fun ShareSheet(title: String, fileStem: String, build: (withPrivate: Boolean) -> List<PageLine>, hasPrivate: Boolean, onClose: () -> Unit) {
+fun ShareSheet(title: String, fileStem: String, build: (withPrivate: Boolean) -> List<PageLine>, hasPrivate: Boolean, onClose: () -> Unit, startPaper: String = "ivory", startFont: String = "figtree") {
     val p = LocalPalette.current
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
     val measurer = rememberTextMeasurer()
     var format by remember { mutableStateOf("image") }
-    var paperKey by remember { mutableStateOf("ivory") }
-    var fontKey by remember { mutableStateOf("figtree") }
+    var paperKey by remember { mutableStateOf(startPaper) }
+    var fontKey by remember { mutableStateOf(startFont) }
     var withPrivate by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
-    val lines = remember(withPrivate) { build(withPrivate) }
+    // Built away from the screen's thread: a note's pictures are decoded here.
+    val lines by produceState<List<PageLine>?>(null, withPrivate) { value = withContext(Dispatchers.Default) { build(withPrivate) } }
     val paper = PaperStyles.of(paperKey)
-    val preview = remember(lines, paperKey, fontKey) { renderPage(measurer, lines, paper, NoteFonts.family(fontKey), 620) }
+    val preview by produceState<ImageBitmap?>(null, lines, paperKey, fontKey) {
+        value = lines?.let { l -> withContext(Dispatchers.Default) { renderPage(measurer, l, paper, NoteFonts.family(fontKey), 620) } }
+    }
     platform.BackHandler(true, onClose)
-    fun bytes(): Pair<ByteArray, String>? = when (format) {
+    fun bytes(): Pair<ByteArray, String>? { val lines = lines ?: return null; return when (format) {
         "text" -> plainText(lines).toByteArray(Charsets.UTF_8) to "text/plain"
         else -> {
-            val a = renderPage(measurer, lines, paper, NoteFonts.family(fontKey)).argb()
-            if (format == "pdf") platform.encodeJpeg(a, 92)?.let { Pdf.ofJpegs(listOf(Pdf.Page(it, a.width, a.height))) to "application/pdf" }
-            else platform.encodePng(a)?.let { it to "image/png" }
+            if (format == "pdf") {
+                // A4 pages, split between lines.
+                val pages = renderPages(measurer, lines, paper, NoteFonts.family(fontKey), 1240, 1754).map { it.argb() }
+                pages.map { a -> platform.encodeJpeg(a, 92)?.let { Pdf.Page(it, a.width, a.height) } }.takeIf { ps -> ps.all { it != null } }
+                    ?.let { ps -> Pdf.ofJpegs(ps.filterNotNull()) to "application/pdf" }
+            } else platform.encodePng(renderPage(measurer, lines, paper, NoteFonts.family(fontKey)).argb())?.let { it to "image/png" }
         }
-    }
+    } }
     val ext = when (format) { "pdf" -> "pdf"; "text" -> "txt"; else -> "png" }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(indication = null, interactionSource = null, onClick = onClose), contentAlignment = Alignment.Center) {
         Column(Modifier.padding(12.dp).widthIn(max = 560.dp).heightIn(max = 860.dp).clip(RoundedCornerShape(18.dp)).background(p.bg).border(1.dp, p.line, RoundedCornerShape(18.dp))
@@ -216,16 +358,19 @@ fun ShareSheet(title: String, fileStem: String, build: (withPrivate: Boolean) ->
                 IconButton(Icons.close, "Close", size = 34.dp, onClick = onClose)
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Box(Modifier.fillMaxWidth().heightIn(max = 340.dp).clip(RoundedCornerShape(10.dp)).background(p.s1).padding(10.dp), contentAlignment = Alignment.TopCenter) {
-                    if (format == "text") Text(plainText(lines), style = Type.small, color = p.fg, modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
-                    else Image(preview, "Preview", Modifier.widthIn(max = 260.dp).clip(RoundedCornerShape(4.dp)))
+                Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 340.dp).clip(RoundedCornerShape(10.dp)).background(p.s1).verticalScroll(rememberScrollState()).padding(10.dp).testTag("share-preview"),
+                    contentAlignment = Alignment.TopCenter) {
+                    val l = lines; val pv = preview
+                    if (l == null || (format != "text" && pv == null)) Text("Getting it ready…", style = Type.small, color = p.muted, modifier = Modifier.padding(20.dp))
+                    else if (format == "text") Text(plainText(l), style = Type.small, color = p.fg, modifier = Modifier.fillMaxWidth())
+                    else Image(pv!!, "Preview", Modifier.widthIn(max = 260.dp).aspectRatio(pv.width.toFloat() / pv.height).clip(RoundedCornerShape(4.dp)))
                 }
                 SectionLabel("As")
                 Segmented(listOf("image" to "Image", "pdf" to "PDF", "text" to "Text"), format, Modifier.fillMaxWidth(), fill = true) { format = it }
                 if (format != "text") {
                     SectionLabel("Paper")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PaperStyles.all.filter { it.pattern == "plain" || it.key in setOf("kraft", "midnight", "sage", "slate") }.distinctBy { it.key }.forEach { ps ->
+                        sharePapers().forEach { ps ->
                             Chip(ps.label, paperKey == ps.key, color = ps.page) { paperKey = ps.key }
                         }
                     }
@@ -255,7 +400,7 @@ fun ShareSheet(title: String, fileStem: String, build: (withPrivate: Boolean) ->
                         if (!platform.shareFile("$fileStem.$ext", b.second, b.first)) msg = "No app to send it to."
                     }
                 }
-                if (format == "text") SecondaryButton("Copy") { platform.copyText(plainText(lines)); msg = "Copied." }
+                if (format == "text") SecondaryButton("Copy") { lines?.let { platform.copyText(plainText(it)); msg = "Copied." } }
             }
         }
     }
@@ -451,7 +596,7 @@ fun widgetDay(sides: List<WidgetSide>, date: LocalDate, accent: Int, until: Long
             val before = size
             sd.schedule.forEach { n ->
                 val r = n.reminder!!
-                val c = sd.books[n.notebookId]?.color?.let { hexColor(it)?.toArgb() } ?: base
+                val c = sd.books[n.notebookId]?.let { Pour.accentOf(it).toArgb() } ?: base
                 add(WidgetRow(n.title.ifBlank { "Untitled" }, if (r.allDay) "All day" else Instant.ofEpochMilli(r.dueAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")), c))
             }
             val checks = sd.page?.blocks?.filterIsInstance<Block.Check>().orEmpty()
@@ -468,3 +613,19 @@ fun widgetDay(sides: List<WidgetSide>, date: LocalDate, accent: Int, until: Long
 /** The old single-side form, kept for callers that have one planner. */
 fun widgetDay(page: Note?, schedule: List<Note>, setup: PlannerSetup, date: LocalDate, until: Long = 0): WidgetDay =
     widgetDay(listOf(WidgetSide(null, page, schedule, setup, emptyMap())), date, 0xFF9DB8F2.toInt(), until)
+
+/**
+ * Share a note: the same sheet as a planner page (image, PDF or text, on Write's papers and fonts), with its pictures,
+ * tables and checklists. Saved to the device or, on Android, passed to an app you pick; Write never uploads it.
+ */
+@Composable
+fun NoteShareSheet(repo: NoteRepository, note: Note, book: Notebook?, onClose: () -> Unit) {
+    val platform = LocalPlatform.current
+    val stem = note.title.ifBlank { "Note" }.replace(Regex("[\\\\/:*?\"<>|]"), " ").take(80)
+    // Over everything, wherever it's opened from (the note's menu or the list).
+    androidx.compose.ui.window.Popup(onDismissRequest = onClose, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        ShareSheet("Share “${note.title.ifBlank { "Untitled" }.take(40)}”", stem,
+            build = { _ -> noteLines(note) { blob -> try { repo.getBlob(blob)?.let { platform.decodeImage(it) } } catch (_: Exception) { null } } },
+            hasPrivate = false, onClose = onClose, startPaper = sharePaperFor(book))
+    }
+}

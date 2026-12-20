@@ -184,8 +184,15 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
         return TurnImages(front, back, img(to.right), if (wide) img(from.left) else null,
             board = frontFace == Face.InsideBack || (frontFace is Face.P && pages.getOrNull(frontFace.i) is Page.Cover))
     }
-    /** A turn's images: the one made ready in advance if it's for this turn, otherwise taken now. */
-    suspend fun imagesFor(k: Int): TurnImages? = ready?.takeIf { it.first == k }?.second ?: capture(k)
+    /**
+     * How many times the pages have been drawn. A page finishing later (a picture decoded, the pour's full-size image
+     * arriving) draws again; images taken before that are out of date, and a turn using them would show the plainer
+     * page and then pop to the finished one as it lands.
+     */
+    val drawn = remember { intArrayOf(0) }
+    var readyAt by remember { mutableIntStateOf(-1) }
+    /** A turn's images: the ones made ready in advance if they're for this turn and still what's on the pages, otherwise taken now. */
+    suspend fun imagesFor(k: Int): TurnImages? = ready?.takeIf { it.first == k && readyAt == drawn[0] }?.second ?: capture(k)
     // A turn that falls back leaves the same page showing, so what was made ready stays ready; a page that changes
     // prepares its own next turn (below).
     fun end(k: Int, forward: Boolean) { cur = if (forward) k + 1 else k; turning = null; images = null }
@@ -243,6 +250,13 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
                 }, style = Type.small, color = p.muted, modifier = Modifier.testTag("page-count"))
             }
             (pages.getOrNull(first) as? Page.Text)?.let { pg -> IconButton(Icons.pen, "Write on this page", size = 38.dp) { onOpen(pg.note.id) } }
+            // On a phone, back from a note opens its book; right here, one tap makes back go to the list instead
+            // (the same setting as Settings › Notes › "Back opens the book").
+            if (compact && state.securePrefs.backToBook) IconButton(Icons.list, "Back goes to the list", size = 38.dp, modifier = Modifier.testTag("back-to-list")) {
+                state.updateSecure { it.copy(backToBook = false) }
+                state.pendingNotice = "Back now goes to the list. Settings › Notes changes it back."
+                onClose()
+            }
             if (book != null) IconButton(Icons.palette, "Design this notebook", size = 38.dp) { onEdit(book) }
             if (platform.hasWindows && wide) IconButton(Icons.layout, "Fit window to the two-page spread", size = 38.dp) {
                 val (w, h) = PageSizes[book?.size?.ifBlank { null } ?: "A5"]?.let { if (book?.landscape == true) it.second to it.first else it } ?: (148f to 210f)
@@ -261,7 +275,13 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
             val fill = !wide && style == "fill"
             val pageW = if (wide) minOf(maxWidth * 0.46f, maxHeight * 0.94f * ratio) else if (fill) maxWidth else minOf(maxWidth * 0.92f * scale, maxHeight * 0.9f * ratio * scale)
             val pageH = if (fill) maxHeight else pageW / ratio
-            val bindW = if (wide) (if (book?.binding == "rings") 22.dp else 14.dp) else 0.dp
+            // A sewn book's pages meet at the fold; a ring-bound one leaves room for its rings.
+            val rings = book?.binding == "rings"
+            val bindW = if (wide && rings) 22.dp else 0.dp
+            /** Which side of an open spread each face sits on (sewn books, two pages showing): shaded into the fold. */
+            val foldSide = remember(units, wide, rings) {
+                if (!wide || rings) emptyMap() else buildMap { units.forEach { sp -> if (sp.left != null && sp.right != null) { put(sp.left, -1); put(sp.right, 1) } } }
+            }
             val hPx = with(dens) { bindW.toPx() } / 2f
             val wPx = with(dens) { pageW.toPx() }; val hgtPx = with(dens) { pageH.toPx() }
             val boxW = with(dens) { maxWidth.toPx() }; val boxH = with(dens) { maxHeight.toPx() }
@@ -278,14 +298,19 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
                 ready = null
                 if (!curl || Motion.reduced || cur + 1 >= units.size) return@LaunchedEffect
                 kotlinx.coroutines.delay(400)
-                if (turning == null) capture(cur)?.let { ready = cur to it }
+                // Taken again if the pages draw again afterwards (a few times at most), so they match what's shown.
+                repeat(4) {
+                    if (turning == null) { val at = drawn[0]; capture(cur)?.let { ready = cur to it; readyAt = at } }
+                    while (drawn[0] == readyAt || turning != null) kotlinx.coroutines.delay(250)
+                    kotlinx.coroutines.delay(150)
+                }
             }
 
             @Composable fun FaceView(face: Face?) {
                 when (face) {
                     null -> {}
                     is Face.P -> PageFace(pages.getOrNull(face.i), book, state, pages.getOrNull(face.i) is Page.Cover, onOpen, spiral = spiral, pocket = pocket)
-                    Face.Inside, Face.InsideBack -> InsideCover(book)
+                    Face.Inside, Face.InsideBack -> InsideCover(book, fold = -(foldSide[face] ?: 0))
                     Face.Blank -> BlankPage(book)
                 }
             }
@@ -293,7 +318,25 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
             @Composable fun Recorded(face: Face, show: Boolean, modifier: Modifier = Modifier) {
                 val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
                 androidx.compose.runtime.DisposableEffect(face, layer) { layers[face] = layer; onDispose { if (layers[face] === layer) layers.remove(face) } }
-                Box(modifier.size(pageW, pageH).drawWithContent { layer.record { this@drawWithContent.drawContent() }; if (show) drawLayer(layer) }) { FaceView(face) }
+                val side = foldSide[face] ?: 0
+                Box(modifier.size(pageW, pageH).drawWithContent {
+                    drawn[0]++
+                    layer.record {
+                        this@drawWithContent.drawContent()
+                        // Where the paper curves down into the spine: darker towards the fold, as on an open book.
+                        // Part of the page's own image, so a turning page carries it too and nothing changes as it lands.
+                        if (side != 0) {
+                            val w = size.width * 0.12f
+                            val fold = if (side < 0) size.width else 0f
+                            // A soft valley: the two pages' shading meets at the same depth, so the fold reads as
+                            // paper curving away, not as a line.
+                            val stops = arrayOf(0f to Color.Black.copy(alpha = 0.16f), 0.12f to Color.Black.copy(alpha = 0.12f), 0.4f to Color.Black.copy(alpha = 0.05f), 1f to Color.Transparent)
+                            drawRect(Brush.horizontalGradient(*stops, startX = fold, endX = fold - side * -w),
+                                topLeft = Offset(if (side < 0) size.width - w else 0f, 0f), size = androidx.compose.ui.geometry.Size(w, size.height))
+                        }
+                    }
+                    if (show) drawLayer(layer)
+                }) { FaceView(face) }
             }
 
             // Off screen: the faces a turn either way would show, kept ready.
@@ -307,16 +350,28 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
             val restShown = turning == null || images == null
             val u = units.getOrNull(cur)
             Row(Modifier.graphicsLayer { translationX = shiftNow(); alpha = if (restShown) fade.value else 0f }, verticalAlignment = Alignment.CenterVertically) {
-                if (wide) {
-                    Box(Modifier.size(pageW, pageH)) {
-                        u?.left?.let { f -> androidx.compose.runtime.key(f) { Recorded(f, show = true, Modifier.onSizeChanged { pageBox = it }.shadow(14.dp, RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))) } }
+                // A sewn spread with both pages: one book, one shadow under both, the pages meeting at the fold.
+                val joined = wide && !rings && u?.left != null && u.right != null
+                if (joined) {
+                    Box(Modifier.size(pageW * 2, pageH).shadow(14.dp, RoundedCornerShape(4.dp)).background(PaperStyles.of(book).page)) {
+                        // Paper behind the pair, so rounding to whole pixels never leaves a hairline at the fold.
+                        Row {
+                            androidx.compose.runtime.key(u!!.left) { Recorded(u.left!!, show = true, Modifier.onSizeChanged { pageBox = it }) }
+                            androidx.compose.runtime.key(u.right) { Recorded(u.right!!, show = true) }
+                        }
                     }
-                    Box(Modifier.width(bindW).height(pageH)) { if (u?.left != null && u.right != null) Binding(book) }
-                }
-                Box(Modifier.size(pageW, pageH)) {
-                    u?.right?.let { f -> androidx.compose.runtime.key(f) {
-                        Recorded(f, show = true, Modifier.onSizeChanged { pageBox = it }.then(if (fill) Modifier else Modifier.shadow(14.dp, RoundedCornerShape(if (spiral) 4.dp else 6.dp))))
-                    } }
+                } else {
+                    if (wide) {
+                        Box(Modifier.size(pageW, pageH)) {
+                            u?.left?.let { f -> androidx.compose.runtime.key(f) { Recorded(f, show = true, Modifier.onSizeChanged { pageBox = it }.shadow(14.dp, RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))) } }
+                        }
+                        Box(Modifier.width(bindW).height(pageH)) { if (u?.left != null && u.right != null) Binding(book) }
+                    }
+                    Box(Modifier.size(pageW, pageH)) {
+                        u?.right?.let { f -> androidx.compose.runtime.key(f) {
+                            Recorded(f, show = true, Modifier.onSizeChanged { pageBox = it }.then(if (fill) Modifier else Modifier.shadow(14.dp, RoundedCornerShape(if (spiral) 4.dp else 6.dp))))
+                        } }
+                    }
                 }
             }
 
@@ -342,8 +397,12 @@ fun BookReader(state: AppState, repo: NoteRepository, bookId: String, readAt: St
                             if (wide && (im.left != null || im.under != null) && hPx > 0f) drawRect(
                                 Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.25f)), -hPx, hPx),
                                 Offset(-hPx, 0f), androidx.compose.ui.geometry.Size(2 * hPx, hgtPx))
-                            drawCurl(im.front, im.back, hPx, wPx, hgtPx, grab, finger, curlRadius(wPx, im.board),
-                                under = if (im.under != null) androidx.compose.ui.geometry.Rect(hPx, 0f, hPx + wPx, hgtPx) else null, edge = edge, paints = im.paints)
+                            val underRect = if (im.under != null) androidx.compose.ui.geometry.Rect(hPx, 0f, hPx + wPx, hgtPx) else null
+                            // A cover is a stiff board: it swings round the spine in one piece. Pages roll.
+                            if (im.board) drawBoard(im.front, im.back, hPx, wPx, hgtPx, Curl.progress(finger, grab),
+                                under = if (wide) androidx.compose.ui.geometry.Rect(-hPx - wPx, 0f, hPx + wPx, hgtPx) else underRect, edge = edge, paints = im.paints)
+                            else drawCurl(im.front, im.back, hPx, wPx, hgtPx, grab, finger, curlRadius(wPx, im.board),
+                                under = underRect, edge = edge, paints = im.paints)
                         }
                         if (clip) clipRect(0f, 0f, wPx, hgtPx) { body() } else body()
                     }
@@ -457,12 +516,26 @@ private data class Geo(val h: Float = 0f, val w: Float = 1f, val height: Float =
 @Composable
 private fun SideEffectGeo(old: Geo, new: Geo, set: (Geo) -> Unit) { if (old != new) androidx.compose.runtime.SideEffect { set(new) } }
 
-/** The inside of a cover: the board's colour round the edge, endpaper inside. */
+/**
+ * The inside of a cover: the cover's material turned in round the edge, endpaper inside. An ink-pour cover turns in
+ * as its pour (not the plain colour stored under it), the way a printed cover wraps round its board.
+ */
 @Composable
-private fun InsideCover(book: Notebook?) {
-    val board = lerpColor(book?.color?.let { parseColor(it) } ?: Color(0xFF8A3329), Color.Black, 0.35f)
+private fun InsideCover(book: Notebook?, fold: Int = 0) {
     val paper = PaperStyles.of(book).page
-    Box(Modifier.fillMaxSize().background(board).padding(10.dp).background(lerpColor(paper, board, 0.05f)))
+    // [fold]: which side the spine is on (-1 left, 1 right, 0 none). The endpaper runs across the fold, as it's glued
+    // over the hinge in a real book, so the cover's material shows only round the other three edges.
+    fun Modifier.turnedIn(e: androidx.compose.ui.unit.Dp) = padding(start = if (fold < 0) 0.dp else e, end = if (fold > 0) 0.dp else e, top = e, bottom = e)
+    if (book?.cover == "abstract") {
+        val tint = Pour.accentOf(book)
+        Box(Modifier.fillMaxSize()) {
+            Canvas(Modifier.matchParentSize()) { pour(book, small = false) }
+            Box(Modifier.matchParentSize().turnedIn(7.dp).background(lerpColor(paper, tint, 0.05f)))
+        }
+        return
+    }
+    val board = lerpColor(book?.color?.let { parseColor(it) } ?: Color(0xFF8A3329), Color.Black, 0.35f)
+    Box(Modifier.fillMaxSize().background(board).turnedIn(10.dp).background(lerpColor(paper, board, 0.05f)))
 }
 
 @Composable
@@ -478,6 +551,12 @@ private fun Binding(book: Notebook?) {
                 drawRoundRect(wire, Offset(2f, y), androidx.compose.ui.geometry.Size(size.width - 4f, size.width * 0.38f), androidx.compose.ui.geometry.CornerRadius(99f))
                 y += size.height / 7f
             }
+        }
+    } else if (book?.cover == "abstract") {
+        // An ink-pour spine: a slice of the pour, shaded into the fold like the leather one.
+        Canvas(Modifier.width(14.dp).fillMaxHeight()) {
+            pourSlice(book)
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.45f), Color.Transparent)))
         }
     } else Box(Modifier.width(14.dp).fillMaxHeight().background(Brush.horizontalGradient(listOf(leather.copy(alpha = 0.95f), leather, Color.Black.copy(alpha = 0.6f), leather))))
 }
@@ -516,9 +595,15 @@ private fun NotePage(n: Note, book: Notebook?, state: AppState, spiral: Boolean,
     val ink = PaperStyles.ink(paper, null)
     val family = NoteFonts.family(book?.font)
     val fsize = (book?.fontSize?.takeIf { it in 10..32 } ?: 15).sp
-    val pitchSp = (fsize.value * 1.6f).sp
-    val pitch = with(density) { pitchSp.toPx() }
-    val body = Type.body.copy(fontFamily = family, fontSize = fsize, lineHeight = pitchSp, color = ink)
+    // As in the editor: rules a whole number of pixels apart, text one rule per line, sitting on its rule.
+    val pitch = Ruled.pitchPx(fsize.value, density)
+    val pitchSp = Ruled.pitchSp(pitch, density)
+    val body = Type.body.copy(fontFamily = family, fontSize = fsize, lineHeight = pitchSp, color = ink, lineHeightStyle = Ruled.lineStyle)
+    val titleStyle = Type.title.copy(color = ink, fontSize = (pitchSp.value * 1.12f).sp, lineHeight = (pitchSp.value * 2).sp, lineHeightStyle = Ruled.lineStyle)
+    val titleShift = rememberRuleShift(titleStyle, 2, pitch)
+    val bodyShift = rememberRuleShift(body, 1, pitch)
+    val h1Style = Type.h1.copy(color = ink, fontSize = (pitchSp.value * 0.95f).sp, lineHeight = pitchSp * 2f, lineHeightStyle = Ruled.lineStyle)
+    val h1Shift = rememberRuleShift(h1Style, 2, pitch)
     val top = if (spiral) 34.dp else 0.dp
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(if (pocket) 8.dp else 3.dp))) {
         Canvas(Modifier.fillMaxSize()) {
@@ -538,16 +623,17 @@ private fun NotePage(n: Note, book: Notebook?, state: AppState, spiral: Boolean,
         Column(Modifier.fillMaxSize().padding(top = top).verticalScroll(rememberScrollState())
             .clickable(indication = null, interactionSource = null) { onOpen(n.id) }
             .padding(start = 38.dp, end = 18.dp, top = with(density) { pitch.toDp() }, bottom = 24.dp)) {
-            if (part == 1) Text(n.title.ifBlank { "Untitled" }, style = Type.title.copy(color = ink, fontSize = (pitchSp.value * 1.12f).sp, lineHeight = (pitchSp.value * 2).sp),
-                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.onLines(pitch))
+            if (part == 1) Text(n.title.ifBlank { "Untitled" }, style = titleStyle,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.onLines(pitch).onRule(titleShift))
             var k = 0
             for (b in blocks) {
                 k = if (b is Block.Paragraph && b.style == ParaStyle.NUMBERED) k + 1 else 0
-                Box(Modifier.onLines(pitch)) {
+                val onIts = when { b is Block.Paragraph && b.style == ParaStyle.H1 -> h1Shift; b is Block.Paragraph || b is Block.Check -> bodyShift; else -> 0f }
+                Box(Modifier.onLines(pitch).onRule(onIts)) {
                     when (b) {
                         is Block.Paragraph -> {
                             val st = when (b.style) {
-                                ParaStyle.H1 -> Type.h1.copy(color = ink, fontSize = (pitchSp.value * 0.95f).sp, lineHeight = pitchSp * 1.5f)
+                                ParaStyle.H1 -> h1Style
                                 ParaStyle.H2 -> body.copy(fontWeight = FontWeight.Bold)
                                 ParaStyle.QUOTE -> body.copy(fontStyle = FontStyle.Italic, fontFamily = Fonts.display)
                                 else -> body
@@ -555,8 +641,8 @@ private fun NotePage(n: Note, book: Notebook?, state: AppState, spiral: Boolean,
                             val prefix = when (b.style) { ParaStyle.BULLET -> "•  "; ParaStyle.NUMBERED -> "$k.  "; else -> "" }
                             Text(Spans.annotate(prefix + b.text, b.spans.map { it.copy(start = it.start + prefix.length, end = it.end + prefix.length) }, p), style = st)
                         }
-                        is Block.Check -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            CheckBox(b.done); Spacer(Modifier.width(10.dp))
+                        is Block.Check -> Row(verticalAlignment = Alignment.Top) {
+                            Box(Modifier.height(with(density) { pitch.toDp() }), contentAlignment = Alignment.Center) { CheckBox(b.done) }; Spacer(Modifier.width(10.dp))
                             Text(Spans.annotate(b.text, b.spans, p), style = body.copy(textDecoration = if (b.done) TextDecoration.LineThrough else null, color = if (b.done) ink.copy(alpha = 0.5f) else ink))
                         }
                         is Block.Table -> Column(Modifier.border(1.dp, ink.copy(alpha = 0.2f))) {
@@ -592,9 +678,9 @@ internal object Paginate {
               density: androidx.compose.ui.unit.Density): List<List<Block>> = with(density) {
         val spiral = book?.book == "spiral"
         val fsize = (book?.fontSize?.takeIf { it in 10..32 } ?: 15).sp
-        val pitchSp = (fsize.value * 1.6f).sp
-        val pitch = pitchSp.toPx()
-        val body = Type.body.copy(fontFamily = NoteFonts.family(book?.font), fontSize = fsize, lineHeight = pitchSp)
+        val pitch = Ruled.pitchPx(fsize.value, density)
+        val pitchSp = Ruled.pitchSp(pitch, density)
+        val body = Type.body.copy(fontFamily = NoteFonts.family(book?.font), fontSize = fsize, lineHeight = pitchSp, lineHeightStyle = Ruled.lineStyle)
         val width = (box.width - (38 + 18).dp.toPx()).toInt().coerceAtLeast(40)
         val top = (if (spiral) 34.dp.toPx() else 0f) + pitch
         val footer = 16.dp.toPx() + 15.sp.toPx() * 1.5f + 24.dp.toPx()
@@ -603,7 +689,7 @@ internal object Paginate {
         fun measure(text: String, style: androidx.compose.ui.text.TextStyle, w: Int = width) =
             measurer.measure(text, style, constraints = androidx.compose.ui.unit.Constraints(maxWidth = w.coerceAtLeast(1)))
         fun styleOf(b: Block.Paragraph) = when (b.style) {
-            ParaStyle.H1 -> Type.h1.copy(fontSize = (pitchSp.value * 0.95f).sp, lineHeight = pitchSp * 1.5f)
+            ParaStyle.H1 -> Type.h1.copy(fontSize = (pitchSp.value * 0.95f).sp, lineHeight = pitchSp * 2f, lineHeightStyle = Ruled.lineStyle)
             ParaStyle.H2 -> body.copy(fontWeight = FontWeight.Bold)
             ParaStyle.QUOTE -> body.copy(fontStyle = FontStyle.Italic, fontFamily = Fonts.display)
             else -> body
@@ -618,7 +704,7 @@ internal object Paginate {
         }
         val parts = ArrayList<List<Block>>()
         var cur = ArrayList<Block>()
-        var used = lines(measure(n.title.ifBlank { "Untitled" }, Type.title.copy(fontSize = (pitchSp.value * 1.12f).sp, lineHeight = (pitchSp.value * 2).sp)).size.height.toFloat().coerceAtMost(pitch * 4))
+        var used = lines(measure(n.title.ifBlank { "Untitled" }, Type.title.copy(fontSize = (pitchSp.value * 1.12f).sp, lineHeight = (pitchSp.value * 2).sp, lineHeightStyle = Ruled.lineStyle)).size.height.toFloat().coerceAtMost(pitch * 4))
         fun flush() { parts += cur; cur = ArrayList(); used = 0f }
         val queue = ArrayDeque(n.blocks)
         while (queue.isNotEmpty()) {

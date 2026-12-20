@@ -137,7 +137,7 @@ private enum class RFilter(val label: String) { TODAY("Today"), UPCOMING("Upcomi
  * with round completion circles. A reminder is a note with a time, so it syncs, searches and reaches watches like any note.
  */
 @androidx.compose.runtime.Composable
-fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, compact: Boolean, onOpen: (String) -> Unit) {
+fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, compact: Boolean, onSettings: () -> Unit = {}, onOpen: (String) -> Unit) {
     val p = LocalPalette.current
     val repo = session.notes
     val all by repo.notes.collectAsState()
@@ -193,7 +193,14 @@ fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, co
     }
 
     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
-        Header("Reminders", androidx.compose.ui.Modifier.padding(horizontal = 16.dp), note = when (val c = open.count { it.reminder!!.at < endToday }) { 0 -> "Nothing due today"; 1 -> "1 due today"; else -> "$c due today" }) {}
+        val simple = LocalSimple.current
+        Header(if (simple) "To-dos" else "Reminders", androidx.compose.ui.Modifier.padding(horizontal = 16.dp), note = when (val c = open.count { it.reminder!!.at < endToday }) { 0 -> "Nothing due today"; 1 -> "1 due today"; else -> "$c due today" }) {
+            // Simple mode keeps Settings and the lock in the header.
+            if (simple && compact) {
+                IconButton(Icons.gear, "Settings", size = 38.dp, onClick = onSettings)
+                IconButton(Icons.lock, "Lock now", size = 38.dp) { state.lock() }
+            }
+        }
         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = 16.dp)) {
             NotifyIssues(androidx.compose.ui.Modifier.padding(bottom = 8.dp))
             if (state.securePrefs.split) SideSwitch(state)
@@ -242,7 +249,7 @@ fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, co
                                 if (r.priority == 2) Text("  ·  High", style = Type.small, color = p.warn)
                                 books[n.notebookId]?.let { b ->
                                     Text("  ·  ", style = Type.small, color = p.muted)
-                                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(width = 3.dp, height = 11.dp).background(parseColor(b.color)))
+                                    BookMark(b, androidx.compose.ui.Modifier.size(width = 3.dp, height = 11.dp), androidx.compose.ui.graphics.RectangleShape)
                                     Text(" " + b.name, style = Type.small, color = p.muted, maxLines = 1)
                                 }
                             }

@@ -162,6 +162,58 @@ internal fun DrawScope.drawCurl(
     if (started) drawPath(bend, Color.Black.copy(alpha = 0.18f), style = Stroke(1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
+/**
+ * A cover turning as a stiff board: it swings round the spine in one piece, [p] of the way over (0 flat on the right,
+ * 1 flat on the left), seen in a little perspective (its free edge grows as it rises towards you), shaded as it tilts
+ * from the light, with the shadow it casts on the page beneath. Paper rolls ([drawCurl]); a board doesn't.
+ */
+internal fun DrawScope.drawBoard(
+    front: ImageBitmap, back: ImageBitmap, h: Float, w: Float, height: Float, p: Float, under: Rect?, edge: Color, paints: CurlPaints? = null,
+) {
+    val th = PI.toFloat() * p.coerceIn(0f, 1f)
+    val c = kotlin.math.cos(th); val sn = sin(th)
+    val facing = c >= 0f
+    // The shadow the rising board casts on the page it uncovers (or is about to cover), strongest when it's halfway.
+    if (under != null) clipRect(under.left, under.top, under.right, under.bottom) {
+        val reach = w * (0.25f + 0.45f * sn)
+        val x0 = if (facing) h else -h
+        drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.30f * sn), Color.Transparent), startX = x0, endX = x0 + (if (facing) reach else -reach)),
+            Offset(minOf(x0, x0 + if (facing) reach else -reach), 0f), androidx.compose.ui.geometry.Size(reach, height))
+    }
+    val img = if (facing) front else back
+    val sx = img.width / w; val sy = img.height / height
+    val hinge = if (facing) h else -h
+    val outer = hinge + w * c                 // where its free edge is now
+    val grow = height * 0.07f * sn            // the free edge, nearer to you, looks a little taller
+    val cols = 12; val rows = 12
+    val pos = ArrayList<Offset>((cols + 1) * (rows + 1)); val tex = ArrayList<Offset>(pos.size); val col = ArrayList<Color>(pos.size)
+    val shade = if (facing) 1f - 0.38f * sn else 0.80f + 0.20f * (1f - sn)
+    for (j in 0..rows) for (i in 0..cols) {
+        val a = i / cols.toFloat(); val b = j / rows.toFloat()
+        val x = hinge + (outer - hinge) * a
+        val e = grow * a
+        val y = -e / 2f + (height + e) * b
+        pos += Offset(x, y)
+        // The front shows left edge at the spine; the back, once over, shows its right edge at the spine.
+        val u = if (facing) w * a else w * (1f - a)
+        tex += Offset(u * sx, height * b * sy)
+        val f = (shade - 0.06f * a * sn).coerceIn(0f, 1f); col += Color(f, f, f)
+    }
+    val idx = ArrayList<Int>(cols * rows * 6)
+    for (j in 0 until rows) for (i in 0 until cols) {
+        val a0 = j * (cols + 1) + i; val b0 = a0 + 1; val c0 = a0 + cols + 1; val d0 = c0 + 1
+        idx += a0; idx += b0; idx += c0; idx += b0; idx += d0; idx += c0
+    }
+    val pp = paints ?: CurlPaints(front, back)
+    drawIntoCanvas { canvas -> canvas.drawVertices(Vertices(VertexMode.Triangles, pos, tex, col, idx), BlendMode.Modulate, if (facing) pp.front else pp.back) }
+    // Its edges, softly, and a darker line along the free edge as it stands up (the board's thickness).
+    val o = Path().apply {
+        moveTo(hinge, 0f); lineTo(outer, -grow / 2f); lineTo(outer, height + grow / 2f); lineTo(hinge, height)
+    }
+    drawPath(o, edge.copy(alpha = 0.35f), style = Stroke(1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    if (sn > 0.05f) drawLine(Color.Black.copy(alpha = 0.25f * sn), Offset(outer, -grow / 2f), Offset(outer, height + grow / 2f), strokeWidth = 2.5f)
+}
+
 /** The radius of the roll: paper bends tightly, a cover board hardly at all. */
 internal fun curlRadius(w: Float, board: Boolean) = if (board) w * 0.42f else (w * 0.075f).coerceAtLeast(8f)
 

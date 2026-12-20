@@ -339,7 +339,9 @@ fun ColumnDivider(tag: String, onDrag: (Float) -> Unit, onDone: () -> Unit, onRe
 }
 
 /** Widths of the resizable columns, and how to change them, for the screens inside the main layout. */
-class ColumnsState(val list: Float, val besidePage: Float, val onListDrag: (Float) -> Unit, val onDone: () -> Unit, val onListReset: () -> Unit)
+class ColumnsState(val list: Float, val besidePage: Float, val onListDrag: (Float) -> Unit, val onDone: () -> Unit, val onListReset: () -> Unit,
+                   /** The notes list's own divider: like [onListDrag], but dragged past its least width it folds into the sidebar. */
+                   val onNotesListDrag: (Float) -> Unit = onListDrag)
 
 val LocalColumns = androidx.compose.runtime.compositionLocalOf<ColumnsState?> { null }
 

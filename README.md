@@ -5,11 +5,11 @@ between your own devices with no cloud server in between.
 
 <a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
-## Download 1.6.6
+## Download 1.6.7
 
-- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.6) (`arm64-v8a` for
+- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.7) (`arm64-v8a` for
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
-- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.6),
+- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.7),
   built by this repository's GitHub Actions.
 - **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
   same files, checked against Hugging Face's checksums before they're attached.
@@ -47,9 +47,33 @@ welcome here.
 
 <img src="docs/slides/09-details.png" alt="The small things, done properly. Screen edges: The bottom bar and buttons keep clear of your phone's rounded corners; adjust them if it under-reports. OLED care: No large bright areas; fixed parts drift a pixel or two and dim when idle. Readable colours: Named colours and accents are adjusted to stay readable on every paper and theme. Careful clipboard: Copied passwords are kept out of clipboard history and cleared after 30 seconds. Out of screenshots: The vault and lock screen never appear in screenshots, recordings or screen sharing. Private notifications: The lock screen only says “Write reminder”; titles appear once unlocked, or never. No photo location: Pictures are re-encoded when added, dropping location and camera details. Left-handed: Flip the bottom bar so the tabs sit under your thumb. Calm motion: Animations step back when the system asks for reduced motion. Checked backups: Automatic encrypted backups, and a check that every part of one opens." width="100%">
 
+<img src="docs/slides/09b-details-1.6.7.png" alt="New, and small. Text on its rules: On ruled paper every line of text sits on a rule, as if written there, in notes, books and shared pages. An open book: Pages meet at the fold and darken into it; covers swing round the spine as stiff boards. Your pour, everywhere: An ink-pour notebook marks its notes with the most involved part of its own pour. Sharper reading: Newer on-device text models read half of handwritten words, up from under a third, and screens with glare far better. Backups you can find: One tap keeps a weekly encrypted backup in Documents › Write backups; no account. Notebooks that fold: Drag the notes list narrow and it folds under its notebooks, which open like drop-downs. Back goes where you want: In a book on a phone, one tap makes back go to the list instead. A tour that points true: The first-run tour lands on what it explains, on tall and wide phones alike." width="100%">
+
 <img src="docs/slides/10-beta.png" alt="Beta Write is still in beta. Keep a backup of your library; feedback is welcome. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
-**Status: 1.6.6, beta.**
+<img src="docs/slides/11a-simple.png" alt="A kayak, not a yacht. Simple mode is for writing things down without tuning anything: notes and to-dos. Write asks which way you&#x27;d like it the first time; nothing is picked for you. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+<img src="docs/slides/11b-simple-note.png" alt="Tap +, and write. One bar for a list, a picture, a drawing, scanned text or a reminder. Later today, tomorrow morning or Monday, in one tap. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+<img src="docs/slides/11c-simple-same.png" alt="Simpler, not less private. The same encryption, sync, history and backups. Add the planner or the vault when you want them; switching back to everything loses nothing. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+<img src="docs/slides/12-share.png" alt="Share a note as a page. An image, an A4 PDF or plain text, on Write&#x27;s papers with the text on its rules, pictures and tables included. Saved, or sent to an app; never uploaded. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+**Status: 1.6.7, beta.**
+
+1.6.7: **Simple mode, "a kayak, not a yacht".** For writing things down without tuning anything: on a phone's first
+run Write asks Simple or Everything (nothing picked for you). Simple is Notes and To-dos: one list of every note, one
+big +, one bar in a note (list, picture, drawing, scan, reminder), one-tap reminders and one page of settings, with the
+Planner (Today and Week, mood and water) and Vault as optional tabs. Same encryption, sync, history and backups;
+switching never moves or deletes anything. Windows still opens in Everything. **Share a note** as an image, an A4 PDF
+or text, from the note menu or a right-click in the list. **Text on its rules** on ruled paper, in notes, books and
+shared pages. **An open book:** a sewn notebook's pages meet at the fold with shading into it, covers swing as stiff
+boards, and a button in a book on a phone makes Back go to the list. **Your pour everywhere:** ink-pour notebooks mark
+their notes with the most involved part of their pour. **Sharper reading** with PaddleOCR PP-OCRv6 small models (half
+of handwritten words on the private test set, up from under a third; screens with glare 96% to 99%). **Backups you can
+find** in Documents › Write backups. **Notebooks that fold:** drag the notes list narrow on Windows and it folds under
+its notebooks, which open as drop-downs. **Fixes:** the Windows "Symbol cannot be cast to PickedFile" crash in file
+pickers; the first-run tour now lands on its target on phones with a status bar.
 
 1.6.6: **a real page turn.** Notebooks read as books now turn like paper on every platform: the page curls under your
 finger or mouse from wherever you take it, shows its back (on a spread, the real next page) with a shadow beneath,
@@ -162,7 +186,8 @@ sorting, "On this day", web-page export, ticked items sinking, launcher shortcut
   marker, highlighter) with pressure; straight lines, boxes and ovals; 米字格 / 田字格 and copperplate practice sheets with a faded model to trace; palm rejection
   for styluses such as the M-Pencil; plain, lined, grid or dotted paper; handwriting can be read into searchable
   text (beta).
-- **Text in pictures (OCR, English):** runs on the device with bundled PaddleOCR models; nothing is uploaded. On
+- **Text in pictures (OCR):** runs on the device with bundled PaddleOCR models (PP-OCRv6); nothing is uploaded.
+  Tested on English print and handwriting; the reader also knows Chinese and other languages, not yet tested. On
   Android, Write's own camera photographs pages: the page edges are found (and can be adjusted), the page is
   straightened, and photos never reach the gallery.
 - **Password vault:** logins, cards, PINs, Wi-Fi, notes, identities and more. It has its own key and asks for the
@@ -217,8 +242,10 @@ Android APKs: `androidApp-arm64-v8a-release.apk` (smaller; all recent phones and
 
 **Downloads:** signed Android APKs and the Windows installers are published at
 [huggingface.co/H0pelessR0mant1c/write-releases](https://huggingface.co/H0pelessR0mant1c/write-releases), each folder
-with a `SHA256SUMS.txt`. Windows builds come from GitHub Actions (`.github/workflows/ci.yml`), which also uploads them
-there when the repository has an `HF_TOKEN` secret; each run's `Write-windows` artifact has the same files.
+with a `SHA256SUMS.txt`. Each release's source is also copied to the public repository
+[H0pelessR0mant1c/Write_Public](https://github.com/H0pelessR0mant1c/Write_Public) by `scripts/publish_public.py`;
+its GitHub Actions (`.github/workflows/ci.yml`) build the Windows installer and upload it to Hugging Face with an
+`HF_TOKEN` secret.
 
 Security design: [`docs/security/`](docs/security/): threat model, cryptographic design, and a standards
 checklist that marks what's done and what isn't.

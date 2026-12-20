@@ -135,7 +135,16 @@ fun WriteFrame(state: AppState, platform: Platform, content: @Composable (Librar
 
 @Composable
 private fun Home(state: AppState, session: Library.Session) {
+    // The first time on a phone or tablet: Simple or Everything (asked once, nothing picked for you). Windows opens in
+    // Everything for now; Simple is there to try from Settings.
+    if (state.choosingMode && (LocalPlatform.current.name != "Windows" || state.askModeOnWindows)) { ModeChooser(state); return }
+    CompositionLocalProvider(LocalSimple provides state.simple) { HomeTabs(state, session) }
+}
+
+@Composable
+private fun HomeTabs(state: AppState, session: Library.Session) {
     val p = LocalPalette.current
+    val simple = state.simple
     var tab by remember { mutableStateOf(Tab.NOTES) }
     val nav = remember(session) { NotesNav() }
     // Pours are kept only for notebooks that have them (and the studio's preview); the rest are dropped.
@@ -146,10 +155,12 @@ private fun Home(state: AppState, session: Library.Session) {
         CoverLogos.loader = { id -> runCatching { session.notes.getBlob(id)?.let { platformForLogos.decodeImage(it) } }.getOrNull() }
         onDispose { CoverLogos.loader = null; CoverLogos.clear() }
     }
-    val bar = state.securePrefs.bar()
+    val bar = if (simple) state.securePrefs.simpleBar() else state.securePrefs.bar()
     val inBar = Tab.DEVICES in bar
     var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
     LocalPlatform.current.BackHandler(enabled = tab != Tab.NOTES && settingsPage == null) { tab = Tab.NOTES }
+    // A tab turned off (Simple mode's vault or planner) while it's showing: back to the notes.
+    LaunchedEffect(simple, bar) { if (simple && tab != Tab.SETTINGS && tab !in bar) tab = Tab.NOTES }
     fun go(t: Tab) { if (t == Tab.DEVICES && !inBar) { tab = Tab.SETTINGS; settingsPage = SettingsPage.DEVICES } else { tab = t; if (t != Tab.SETTINGS) settingsPage = null } }
     LaunchedEffect(state.pendingAction) { if (state.pendingAction != null) { tab = Tab.NOTES; settingsPage = null } }
 
@@ -192,29 +203,33 @@ private fun Home(state: AppState, session: Library.Session) {
         val canSplit = maxWidth >= 600.dp
         @Composable fun content(m: Modifier) = androidx.compose.animation.AnimatedContent(tab, m, transitionSpec = { Motion.tabs() }, label = "tab") { shown -> Box(Modifier.fillMaxSize().arrive(shown, distance = 10.dp)) { CompositionLocalProvider(LocalCanSplit provides canSplit) {
             when (shown) {
-                Tab.NOTES -> NotesScreen(state, session, compact, nav, onOpenVault = { go(Tab.VAULT) })
-                Tab.REMINDERS -> RemindersScreen(state, session, compact) { id -> nav.open(id); tab = Tab.NOTES }
+                Tab.NOTES -> NotesScreen(state, session, compact, nav, onOpenVault = { go(Tab.VAULT) }, onSettings = { go(Tab.SETTINGS) })
+                Tab.REMINDERS -> RemindersScreen(state, session, compact, onSettings = { go(Tab.SETTINGS) }) { id -> nav.open(id); tab = Tab.NOTES }
                 Tab.PLANNER -> PlannerScreen(state, session, compact) { id -> nav.open(id); tab = Tab.NOTES }
                 Tab.VAULT -> VaultScreen(state, session, compact)
                 Tab.DEVICES -> DevicesScreen(state, session, compact, onBack = null)
                 Tab.SETTINGS -> SettingsScreen(state, session, compact, settingsPage, onPage = { settingsPage = it }, onTab = ::go)
             }
         } } }
-        val tourPart = when (tab) { Tab.NOTES -> if (nav.selected == null || !compact) "notes" else null; Tab.REMINDERS -> "reminders"; Tab.PLANNER -> "planner"
+        val tourPart = when (tab) { Tab.NOTES -> if (nav.selected == null || !compact) (if (simple) "simple-notes" else "notes") else null; Tab.REMINDERS -> "reminders"
+            Tab.PLANNER -> if (simple) "simple-planner" else "planner"
             Tab.VAULT -> "vault"; Tab.DEVICES -> "devices"; Tab.SETTINGS -> if (settingsPage == SettingsPage.DEVICES) "devices" else null }
         if (compact) Column(Modifier.fillMaxSize()) {
             content(Modifier.weight(1f).fillMaxWidth())
             // Hidden while writing, reading a book or using a full-screen tool, as in the concept.
             // Also hidden while the on-screen keyboard is up, so a field at the bottom (the to-do bar) sits right on it.
             val keyboard = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-            if ((!nav.fullScreen || tab != Tab.NOTES) && !keyboard) BottomBar(state, session, tab, bar, ::go)
+            if ((!nav.fullScreen || tab != Tab.NOTES) && !keyboard && !(simple && tab == Tab.SETTINGS)) BottomBar(state, session, tab, bar, ::go)
         } else {
             // Resizable columns: widths remembered per window size; the sidebar folds to icons when dragged narrow.
             val bucket = Columns.bucket(maxWidth.value)
             val saved = state.uiPrefs.columns[bucket]
             var sideW by remember(bucket) { mutableFloatStateOf(saved?.getOrNull(0) ?: Columns.SIDEBAR) }
             var listW by remember(bucket) { mutableFloatStateOf(saved?.getOrNull(1) ?: Columns.LIST) }
-            val (sb, lw) = Columns.fit(sideW, listW, maxWidth.value)
+            // Dragged narrow enough, the notes list folds into the sidebar, under its notebooks (remembered, like the
+            // sidebar's own fold); "Notes list as a column" in the sidebar brings it back.
+            val listFolded = listW < Columns.LIST_FOLD
+            val (sb, lw) = Columns.fit(sideW, if (listFolded) Columns.LIST else listW, maxWidth.value)
             // "Open the sidebar" from its folded form brings back a usable width.
             LaunchedEffect(state.uiPrefs.sidebar, saved) {
                 val want = saved?.getOrNull(0) ?: Columns.SIDEBAR
@@ -230,17 +245,27 @@ private fun Home(state: AppState, session: Library.Session) {
             val room = maxWidth.value - sb - listForRoom - 14f
             val medium = maxWidth.value < Columns.MEDIUM || room < Columns.NOTE_COMFORT
             val roomFolded = maxWidth.value - Columns.SIDEBAR_FOLDED - listForRoom - 14f
-            val mode = LayoutMode(listInSidebar = ui.notesList == "sidebar" || (ui.notesList == "auto" && medium),
+            val mode = LayoutMode(listInSidebar = ui.notesList == "sidebar" || listFolded || (ui.notesList == "auto" && medium),
                 narrow = maxWidth.value < Columns.NARROW || roomFolded < Columns.NOTE_COMFORT)
             val showSide = !(tab == Tab.NOTES && nav.reading != null) && !focus && ui.sidebar != "hidden"
             // Medium windows fold the sidebar to icons by themselves, unless the notes list lives in it.
             val folded = ui.sidebar == "icons" || sb <= Columns.SIDEBAR_FOLDED || (medium && !mode.listInSidebar)
             val cols = ColumnsState(list = lw, besidePage = (if (showSide) (if (folded) Columns.SIDEBAR_FOLDED else sb) + 7f else 0f) + (if (focus || mode.listInSidebar) 0f else lw + 7f),
-                onListDrag = { d -> listW = (Columns.fit(sideW, listW, maxWidth.value).second + d).coerceIn(Columns.LIST_MIN, Columns.LIST_MAX) }, onDone = { save() }, onListReset = { listW = Columns.LIST })
+                onListDrag = { d -> listW = (Columns.fit(sideW, if (listFolded) Columns.LIST else listW, maxWidth.value).second + d).coerceIn(Columns.LIST_MIN, Columns.LIST_MAX) },
+                // Past its least width the list resists a little (it stays put), then folds into the sidebar.
+                onNotesListDrag = { d ->
+                    val base = if (listW < Columns.LIST_MIN) listW else Columns.fit(sideW, listW, maxWidth.value).second
+                    listW = (base + d).coerceIn(Columns.LIST_FOLD - 1f, Columns.LIST_MAX)
+                },
+                onDone = { if (listW >= Columns.LIST_FOLD && listW < Columns.LIST_MIN) listW = Columns.LIST_MIN; save() }, onListReset = { listW = Columns.LIST })
+            val unfoldList: (() -> Unit)? = if (listFolded) ({ listW = Columns.LIST; save() }) else null
             Row(Modifier.fillMaxSize()) {
                 if (showSide) {
-                    if (folded) FoldedSidebar(state, session, tab, inBar, nav, ::go)
-                    else Sidebar(state, session, tab, inBar, nav, ::go, width = sb, listInSidebar = mode.listInSidebar)
+                    // Simple mode folds the same way: the notes list moves into its sidebar on a narrower window,
+                    // and the sidebar folds to icons (Ctrl+\ or dragged narrow).
+                    if (simple) { if (folded) SimpleFoldedSidebar(state, tab, bar, ::go) else SimpleSidebar(state, session, tab, bar, ::go, nav, width = sb, listInSidebar = mode.listInSidebar, onUnfoldList = unfoldList) }
+                    else if (folded) FoldedSidebar(state, session, tab, inBar, nav, ::go)
+                    else Sidebar(state, session, tab, inBar, nav, ::go, width = sb, listInSidebar = mode.listInSidebar, onUnfoldList = unfoldList)
                     ColumnDivider("divider-sidebar", onDrag = { d -> sideW = (sideW + d).coerceIn(40f, Columns.SIDEBAR_MAX) }, onDone = { save() },
                         onReset = { sideW = Columns.SIDEBAR })
                 }
@@ -253,20 +278,25 @@ private fun Home(state: AppState, session: Library.Session) {
     }
 }
 
+/** The key for Unsorted among the notebooks shown open in the sidebar. */
+private const val UNSORTED = "~unsorted"
+
 /** Phone navigation (the concept's `.bnav`): Notes, Reminders, Vault (and Devices) in one track, Settings apart on the far side. */
 @Composable
 private fun BottomBar(state: AppState, session: Library.Session, tab: Tab, main: List<Tab>, go: (Tab) -> Unit) {
     val p = LocalPalette.current
     val notes by session.notes.notes.collectAsState()
     val dueToday = remember(notes) { Reminders.dueToday(notes.values).isNotEmpty() }
-    val tabs = if (state.uiPrefs.leftHanded) listOf(Tab.SETTINGS) + main else main + Tab.SETTINGS
+    val simple = LocalSimple.current
+    // Simple mode keeps Settings in the header, so the bar holds only its two (to four) tabs.
+    val tabs = if (simple) main else if (state.uiPrefs.leftHanded) listOf(Tab.SETTINGS) + main else main + Tab.SETTINGS
     // A tab that's not in the bar (opened from Settings) lights up Settings.
     val current = if (tab !in tabs) Tab.SETTINGS else tab
     // The bar keeps out of the screen's curve: its ends sit concentric with the screen's rounded corners.
     val shape = LocalScreenShape.current
     val side = shape.inset(46f, 10f).dp
     Box(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(start = side, end = side, top = 6.dp, bottom = shape.inset(46f, 10f).dp).oledChrome()) {
-        PillTrack(tabs.map { it.label }, tabs.indexOf(current).coerceAtLeast(0), { go(tabs[it]) },
+        PillTrack(tabs.map { tabLabel(it, simple) }, tabs.indexOf(current).coerceAtLeast(0), { go(tabs[it]) },
             tags = tabs.map { "tab-${it.name.lowercase()}" }, dots = tabs.map { it == Tab.REMINDERS && dueToday },
             itemPadding = PaddingValues(horizontal = 2.dp, vertical = 11.dp))
     }
@@ -275,13 +305,19 @@ private fun BottomBar(state: AppState, session: Library.Session, tab: Tab, main:
 /** Wide screens (Windows, tablets): the wordmark, tabs, notebooks with their covers, and sync status. */
 @Composable
 private fun Sidebar(state: AppState, session: Library.Session, tab: Tab, inBar: Boolean, nav: NotesNav, go: (Tab) -> Unit, width: Float = Columns.SIDEBAR,
-                    listInSidebar: Boolean = false) {
+                    listInSidebar: Boolean = false, onUnfoldList: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val books by session.notes.notebooks.collectAsState()
     val notes by session.notes.notes.collectAsState()
     val me by session.devices.me.collectAsState()
     val peers by session.devices.peers.collectAsState()
     val status = state.sync?.status?.collectAsState()?.value
+    // Notebooks showing their notes beneath them (notes list in the sidebar); the current one opens by itself.
+    val openBooks = remember(session) { androidx.compose.runtime.mutableStateListOf<String>() }
+    LaunchedEffect(nav.filter) {
+        val k = when (val f = nav.filter) { is Filter.Book -> f.id; Filter.Unsorted -> UNSORTED; else -> null }
+        if (k != null && k !in openBooks) openBooks.add(k)
+    }
     Column(Modifier.width(width.dp).fillMaxHeight().background(if (p.material) p.s1 else p.bg).padding(horizontal = 14.dp, vertical = 16.dp).oledChrome()) {
         val platform = LocalPlatform.current
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,9 +350,11 @@ private fun Sidebar(state: AppState, session: Library.Session, tab: Tab, inBar: 
             item { SideRow("All notes", "${notes.values.count { !it.isTrashed && !it.reminderOnly && it.day == null && state.showsNote(it, books) }} notes", on = tab == Tab.NOTES && nav.filter == Filter.All, swatch = { AllNotesSwatch() }) { go(Tab.NOTES); nav.show(Filter.All) } }
             if (listInSidebar) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Field(nav.query, { nav.query = it; nav.searching = it.isNotEmpty() }, "Search notes", leading = Icons.search, round = true) }
+                    Box(Modifier.weight(1f)) { Field(nav.query, { nav.query = it; nav.searching = it.isNotEmpty() }, if (onUnfoldList != null) "Search" else "Search notes", leading = Icons.search, round = true) }
                     Spacer(Modifier.width(6.dp))
                     IconButton(Icons.plus, "New note (Ctrl+N)", size = 38.dp, filled = true) { go(Tab.NOTES); nav.newRequest++ }
+                    // Folded in by dragging the list narrow: put it back as its own column.
+                    if (onUnfoldList != null) IconButton(Icons.columns, "Notes list as its own column", size = 38.dp, modifier = Modifier.testTag("unfold-list"), onClick = onUnfoldList)
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -325,20 +363,30 @@ private fun Sidebar(state: AppState, session: Library.Session, tab: Tab, inBar: 
                 val hits = notes.values.filter { !it.isTrashed && !it.reminderOnly && (it.title.lowercase().contains(q) || it.plainText().lowercase().contains(q)) }.sortedByDescending { it.updatedAt }.take(100)
                 items(hits, key = { "hit-" + it.id }) { n -> SideNote(n, nav.selected == n.id) { go(Tab.NOTES); nav.open(n.id) } }
             }
+            // With the notes list in the sidebar, the notes sit under their notebooks: each notebook opens and closes
+            // like a drop-down (several at once), and the one you're in opens by itself.
+            fun toggle(key: String, f: Filter) {
+                if (listInSidebar) { if (key in openBooks && nav.filter == f) openBooks.remove(key) else if (key !in openBooks) openBooks.add(key) }
+                go(Tab.NOTES); nav.show(f)
+            }
+            @Composable fun notesOf(book: String?) = Column(Modifier.padding(start = 18.dp)) {
+                notes.values.filter { !it.isTrashed && !it.reminderOnly && it.day == null && it.notebookId == book && state.showsNote(it, books) }
+                    .sortedWith(compareByDescending<app.write.core.model.Note> { it.pinned }.thenByDescending { it.updatedAt }).take(200).forEach { n ->
+                        SideNote(n, nav.selected == n.id) { go(Tab.NOTES); nav.open(n.id) }
+                    }
+            }
             items(list, key = { it.id }) { b ->
                 val on = tab == Tab.NOTES && nav.filter == Filter.Book(b.id)
                 SideRow(b.name, "${counts[b.id] ?: 0} notes · ${PaperStyles.label(b)}", on = on,
-                    swatch = { CoverArt(b, Modifier.size(width = 22.dp, height = 28.dp), small = true) }, onRead = { go(Tab.NOTES); nav.readBook(b.id, null) }) {
-                    go(Tab.NOTES); nav.show(Filter.Book(b.id))
-                }
-                // With the notes list in the sidebar, the open notebook drops down to show its notes.
-                if (listInSidebar && on) Column(Modifier.padding(start = 18.dp)) {
-                    notes.values.filter { !it.isTrashed && !it.reminderOnly && it.notebookId == b.id }.sortedByDescending { it.updatedAt }.take(200).forEach { n ->
-                        SideNote(n, nav.selected == n.id) { go(Tab.NOTES); nav.open(n.id) }
-                    }
-                }
+                    swatch = { CoverArt(b, Modifier.size(width = 22.dp, height = 28.dp), small = true) }, onRead = { go(Tab.NOTES); nav.readBook(b.id, null) },
+                    expanded = if (listInSidebar) b.id in openBooks else null, tag = "side-book") { toggle(b.id, Filter.Book(b.id)) }
+                if (listInSidebar && b.id in openBooks) notesOf(b.id)
             }
-            if ((counts[null] ?: 0) > 0) item { SideRow("Unsorted", "${counts[null]} notes", on = tab == Tab.NOTES && nav.filter == Filter.Unsorted, swatch = { AllNotesSwatch(true) }) { go(Tab.NOTES); nav.show(Filter.Unsorted) } }
+            if ((counts[null] ?: 0) > 0) item {
+                SideRow("Unsorted", "${counts[null]} notes", on = tab == Tab.NOTES && nav.filter == Filter.Unsorted, swatch = { AllNotesSwatch(true) },
+                    expanded = if (listInSidebar) UNSORTED in openBooks else null) { toggle(UNSORTED, Filter.Unsorted) }
+                if (listInSidebar && UNSORTED in openBooks) notesOf(null)
+            }
             item {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { go(Tab.NOTES); nav.studio = StudioTarget.New }.padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -372,11 +420,88 @@ private fun Sidebar(state: AppState, session: Library.Session, tab: Tab, inBar: 
     }
 }
 
+/**
+ * Simple mode on a wide screen: the wordmark and lock, its tabs, Settings. On a narrower window the notes list moves in
+ * here, under Notes, with search and a new-note button, as Everything's does under the notebooks.
+ */
 @Composable
-private fun SideRow(title: String, detail: String, on: Boolean, swatch: @Composable () -> Unit, onRead: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun SimpleSidebar(state: AppState, session: Library.Session, tab: Tab, tabs: List<Tab>, go: (Tab) -> Unit, nav: NotesNav,
+                          width: Float = Columns.SIDEBAR, listInSidebar: Boolean = false, onUnfoldList: (() -> Unit)? = null) {
+    val p = LocalPalette.current
+    val notes by session.notes.notes.collectAsState()
+    val due = remember(notes) { Reminders.dueToday(notes.values).size }
+    Column(Modifier.width(width.dp).fillMaxHeight().background(if (p.material) p.s1 else p.bg).padding(horizontal = 14.dp, vertical = 16.dp).oledChrome().testTag("simple-sidebar")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Wordmark(modifier = Modifier.weight(1f))
+            IconButton(Icons.layout, "Fold the sidebar (Ctrl+\\)", size = 34.dp) { state.setUi { it.copy(sidebar = "icons") } }
+            IconButton(Icons.lock, "Lock now", size = 34.dp) { state.lock() }
+        }
+        Spacer(Modifier.height(16.dp))
+        @Composable fun tabRow(t: Tab) {
+            val icon = when (t) { Tab.NOTES -> Icons.archive; Tab.REMINDERS -> Icons.bell; Tab.PLANNER -> Icons.planner; Tab.VAULT -> Icons.key; else -> Icons.gear }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(if (tab == t) Modifier.background(p.s2) else Modifier)
+                .clickable { go(t) }.testTag("tab-${t.name.lowercase()}").padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, if (p.touches) p.accent else p.fg, 18.dp); Spacer(Modifier.width(10.dp))
+                Text(tabLabel(t, true), style = Type.body, color = p.fg, modifier = Modifier.weight(1f))
+                if (t == Tab.REMINDERS && due > 0) Tag("$due today")
+            }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { tabRow(Tab.NOTES) }
+            if (listInSidebar) {
+                item {
+                    Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Field(nav.query, { nav.query = it; nav.searching = it.isNotEmpty() }, if (onUnfoldList != null) "Search" else "Search notes", leading = Icons.search, round = true) }
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(Icons.plus, "New note (Ctrl+N)", size = 38.dp, filled = true) { go(Tab.NOTES); nav.newRequest++ }
+                        if (onUnfoldList != null) IconButton(Icons.columns, "Notes list as its own column", size = 38.dp, modifier = Modifier.testTag("unfold-list"), onClick = onUnfoldList)
+                    }
+                }
+                val q = nav.query.trim().lowercase()
+                val list = notes.values.filter { !it.isTrashed && !it.reminderOnly && it.day == null &&
+                        (q.isEmpty() || it.title.lowercase().contains(q) || it.plainText().lowercase().contains(q)) }
+                    .sortedWith(compareByDescending<app.write.core.model.Note> { it.pinned }.thenByDescending { it.updatedAt }).take(300)
+                items(list, key = { "sn-" + it.id }) { n -> SideNote(n, tab == Tab.NOTES && nav.selected == n.id) { go(Tab.NOTES); nav.open(n.id) } }
+                item {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { go(Tab.NOTES); nav.show(Filter.Trash) }.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.trash, p.muted, 16.dp); Spacer(Modifier.width(8.dp)); Text("Recently deleted", style = Type.small, color = p.muted)
+                    }
+                }
+            }
+            items(tabs.filter { it != Tab.NOTES }, key = { "t-" + it.name }) { t -> tabRow(t) }
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(if (tab == Tab.SETTINGS) Modifier.background(p.s2) else Modifier)
+            .clickable { go(Tab.SETTINGS) }.testTag("tab-settings").padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.gear, p.fg, 18.dp); Spacer(Modifier.width(10.dp)); Text("Settings", style = Type.body, color = p.fg)
+        }
+    }
+}
+
+/** Simple mode's sidebar folded to icons: open it again, lock, its tabs and Settings. */
+@Composable
+private fun SimpleFoldedSidebar(state: AppState, tab: Tab, tabs: List<Tab>, go: (Tab) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.width(Columns.SIDEBAR_FOLDED.dp).fillMaxHeight().background(if (p.material) p.s1 else p.bg).padding(vertical = 14.dp).testTag("sidebar-folded"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("W", style = Type.wordmark, color = p.fg)
+        IconButton(Icons.layout, "Open the sidebar (Ctrl+\\)", size = 38.dp) { state.setUi { it.copy(sidebar = "open", columns = it.columns.mapValues { (_, v) -> listOf(maxOf(v.getOrElse(0) { Columns.SIDEBAR }, Columns.SIDEBAR_MIN)) + v.drop(1) }) } }
+        IconButton(Icons.lock, "Lock now", size = 38.dp) { state.lock() }
+        for (t in tabs) {
+            val icon = when (t) { Tab.NOTES -> Icons.archive; Tab.REMINDERS -> Icons.bell; Tab.PLANNER -> Icons.planner; Tab.VAULT -> Icons.key; else -> Icons.gear }
+            IconButton(icon, tabLabel(t, true), size = 38.dp, on = tab == t) { go(t) }
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(Icons.gear, "Settings", size = 38.dp, on = tab == Tab.SETTINGS) { go(Tab.SETTINGS) }
+    }
+}
+
+@Composable
+private fun SideRow(title: String, detail: String, on: Boolean, swatch: @Composable () -> Unit, onRead: (() -> Unit)? = null,
+                    expanded: Boolean? = null, tag: String? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(if (on) Modifier.background(if (p.material) p.bg else p.s1) else Modifier)
-        .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        .clickable(onClick = onClick).then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         swatch()
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -384,6 +509,8 @@ private fun SideRow(title: String, detail: String, on: Boolean, swatch: @Composa
             Text(detail, style = Type.small, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onRead != null && on) IconButton(Icons.bookOpen, "Read as a book", size = 30.dp, onClick = onRead)
+        // With the notes list in the sidebar: whether this notebook's notes are showing beneath it.
+        if (expanded != null) Icon(if (expanded) Icons.chevronDown else Icons.chevronRight, p.muted, 16.dp)
     }
 }
 
@@ -420,6 +547,7 @@ fun openJotWindow(state: AppState, session: Library.Session, nav: NotesNav) {
 private fun FoldedSidebar(state: AppState, session: Library.Session, tab: Tab, inBar: Boolean, nav: NotesNav, go: (Tab) -> Unit) {
     val p = LocalPalette.current
     val books by session.notes.notebooks.collectAsState()
+    val notes by session.notes.notes.collectAsState()
     val list = remember(books, state.securePrefs) { session.notes.notebookList().filter(state::showsBook) }
     Column(Modifier.width(Columns.SIDEBAR_FOLDED.dp).fillMaxHeight().background(if (p.material) p.s1 else p.bg).padding(vertical = 14.dp).testTag("sidebar-folded"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -435,9 +563,37 @@ private fun FoldedSidebar(state: AppState, session: Library.Session, tab: Tab, i
         LazyColumn(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(list, key = { it.id }) { b ->
                 val on = tab == Tab.NOTES && nav.filter == Filter.Book(b.id)
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).then(if (on) Modifier.background(p.s2) else Modifier)
-                    .clickable(role = Role.Button, onClickLabel = b.name) { go(Tab.NOTES); nav.show(Filter.Book(b.id)) }, contentAlignment = Alignment.Center) {
-                    CoverArt(b, Modifier.size(width = 22.dp, height = 28.dp), small = true)
+                // Folded to icons, a notebook's cover drops down its notes, to open one straight away.
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).then(if (on || menu) Modifier.background(p.s2) else Modifier)
+                        .clickable(role = Role.Button, onClickLabel = b.name) { menu = true }.testTag("folded-book"), contentAlignment = Alignment.Center) {
+                        CoverArt(b, Modifier.size(width = 22.dp, height = 28.dp), small = true)
+                    }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = p.s1, modifier = Modifier.testTag("folded-book-menu")) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BookMark(b, Modifier.size(width = 3.dp, height = 14.dp)); Spacer(Modifier.width(8.dp))
+                            Text(b.name, style = Type.caps, color = p.muted)
+                        }
+                        val its = notes.values.filter { !it.isTrashed && !it.reminderOnly && it.day == null && it.notebookId == b.id }
+                            .sortedWith(compareByDescending<app.write.core.model.Note> { it.pinned }.thenByDescending { it.updatedAt })
+                        if (its.isEmpty()) Text("No notes yet.", style = Type.small, color = p.muted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                        its.take(40).forEach { n ->
+                            androidx.compose.material3.DropdownMenuItem(text = {
+                                Column {
+                                    Text(n.title.ifBlank { n.plainText().lineSequence().firstOrNull()?.take(60) ?: "Untitled" }.ifBlank { "Untitled" },
+                                        color = if (n.id == nav.selected) p.accent else p.fg, style = Type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(shortTime(n.updatedAt), color = p.muted, style = Type.small)
+                                }
+                            }, onClick = { menu = false; go(Tab.NOTES); nav.filter = Filter.Book(b.id); nav.open(n.id) })
+                        }
+                        if (its.size > 40) Text("${its.size - 40} more in the list", style = Type.small, color = p.muted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                        Hairline(Modifier.padding(vertical = 4.dp))
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Show all in the list", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.list, p.muted, 18.dp) },
+                            onClick = { menu = false; go(Tab.NOTES); nav.show(Filter.Book(b.id)) })
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("New note here", color = p.fg, style = Type.body) }, leadingIcon = { Icon(Icons.plus, p.muted, 18.dp) },
+                            onClick = { menu = false; go(Tab.NOTES); nav.show(Filter.Book(b.id)); nav.newRequest++ })
+                    }
                 }
             }
             item { IconButton(Icons.plus, "New notebook", size = 38.dp) { go(Tab.NOTES); nav.studio = StudioTarget.New } }

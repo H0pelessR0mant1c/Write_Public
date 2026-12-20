@@ -14,8 +14,8 @@ android {
         applicationId = "app.write"
         minSdk = 26          // Android 8; covers the MatePad Pro (HarmonyOS 2 runs Android 10 apps)
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.6.6"
+        versionCode = 24
+        versionName = "1.6.7"
         // Phones and tablets with 64- or 32-bit ARM chips (all Honor/Huawei devices); keeps the OCR runtime small.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

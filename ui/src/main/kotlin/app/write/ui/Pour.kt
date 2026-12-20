@@ -1,5 +1,8 @@
 package app.write.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -43,6 +46,51 @@ object Pour {
 
     fun colours(key: String, base: Color): List<Color> = colours[key]?.map { Color(it) }
         ?: listOf(lerp(base, Color.Black, 0.65f), base, lerp(base, Color.White, 0.45f), lerp(base, Color.White, 0.9f))
+
+    /**
+     * The most involved part of a pour: a tall, narrow window (the shape of the bar beside a note) where its colours
+     * and veins mix the most, as fractions of the cover, and that window's own colour for places that take one
+     * colour only (chips, the widget). Found on a small copy of the pour, once per pour.
+     */
+    class Slice(val x: Float, val y: Float, val w: Float, val h: Float, val colour: Color)
+
+    private val slices = HashMap<String, Slice>()
+
+    fun slice(b: Notebook): Slice {
+        val id = keyOf(b)
+        synchronized(slices) { slices[id]?.let { return it } }
+        val gw = 48; val gh = 68
+        val pal = colours(Covers.finish(b).ifEmpty { "ink" }, hexColor(b.color) ?: Color(0xFF8A3329))
+        val px = render(seedOf(b), pal, gw, gh)
+        fun c(i: Int) = Color(px[i])
+        // How much each cell differs from its right and lower neighbours: high where colours meet and veins run.
+        val busy = FloatArray(gw * gh)
+        for (y in 0 until gh) for (x in 0 until gw) {
+            val a = c(y * gw + x)
+            fun d(o: Color) = kotlin.math.abs(a.red - o.red) + kotlin.math.abs(a.green - o.green) + kotlin.math.abs(a.blue - o.blue)
+            busy[y * gw + x] = (if (x + 1 < gw) d(c(y * gw + x + 1)) else 0f) + (if (y + 1 < gh) d(c((y + 1) * gw + x)) else 0f)
+        }
+        fun chroma(o: Color): Float { val mx = maxOf(o.red, o.green, o.blue); val mn = minOf(o.red, o.green, o.blue); return (mx - mn) * (1f - kotlin.math.abs((mx + mn) / 2f - 0.55f) * 1.6f) }
+        val ww = 4; val wh = gh / 2
+        var best = -1f; var bx = 0; var by = 0
+        for (y in 0..gh - wh step 2) for (x in 1..gw - ww - 1) {
+            var e = 0f; var col = 0f
+            for (yy in y until y + wh) for (xx in x until x + ww) { val k = yy * gw + xx; e += busy[k]; col += chroma(c(k)).coerceAtLeast(0f) }
+            // Involved: lots of change, and colour in it (not just dark-on-light veins).
+            val score = e + 0.6f * col
+            if (score > best) { best = score; bx = x; by = y }
+        }
+        // Its colour: the most colourful quarter of the window, averaged.
+        val cells = (by until by + wh).flatMap { yy -> (bx until bx + ww).map { xx -> c(yy * gw + xx) } }.sortedByDescending(::chroma)
+        val top = cells.take(maxOf(1, cells.size / 4))
+        val colour = Color(top.sumOf { it.red.toDouble() }.toFloat() / top.size, top.sumOf { it.green.toDouble() }.toFloat() / top.size, top.sumOf { it.blue.toDouble() }.toFloat() / top.size)
+        val out = Slice(bx / gw.toFloat(), by / gh.toFloat(), ww / gw.toFloat(), wh / gh.toFloat(), colour)
+        synchronized(slices) { if (slices.size > 64) slices.clear(); slices[id] = out }
+        return out
+    }
+
+    /** The colour a notebook shows as where only one colour fits: its pour's most involved part, or its own colour. */
+    fun accentOf(b: Notebook): Color = if (b.cover == "abstract") slice(b).colour else parseColor(b.color)
 
     fun seedOf(b: Notebook) = if (b.seed != 0) b.seed else b.id.hashCode()
 
@@ -217,6 +265,29 @@ fun DrawScope.pour(b: Notebook, @Suppress("UNUSED_PARAMETER") small: Boolean) {
         filterQuality = FilterQuality.High)
 }
 
+/** The most involved part of the pour ([Pour.slice]), filling this area: the bar beside a note, a schedule strip. */
+fun DrawScope.pourSlice(b: Notebook) {
+    @Suppress("UNUSED_VARIABLE") val tick = Pour.ready.intValue
+    val sl = Pour.slice(b)
+    // A copy big enough that the slice has at least as many pixels as the area it fills.
+    val need = maxOf(size.width / sl.w, size.height / sl.h * Pour.MASTER_W / Pour.MASTER_H)
+    val bmp = Pour.image(b, need, need * Pour.MASTER_H / Pour.MASTER_W)
+    val sx = (sl.x * bmp.width).toInt(); val sy = (sl.y * bmp.height).toInt()
+    val sw = (sl.w * bmp.width).toInt().coerceIn(1, bmp.width - sx); val sh = (sl.h * bmp.height).toInt().coerceIn(1, bmp.height - sy)
+    drawImage(bmp, IntOffset(sx, sy), IntSize(sw, sh), IntOffset.Zero, IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+        filterQuality = FilterQuality.High)
+}
+
+/**
+ * The bar or mark that shows which notebook something is in: a slice of an ink-pour cover's pour, or the notebook's
+ * colour; a neutral line for no notebook.
+ */
+@androidx.compose.runtime.Composable
+fun BookMark(b: Notebook?, modifier: androidx.compose.ui.Modifier, shape: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(2.dp)) {
+    if (b?.cover == "abstract") androidx.compose.foundation.Canvas(modifier.clip(shape)) { pourSlice(b) }
+    else androidx.compose.foundation.layout.Box(modifier.background(bookAccent(b), shape))
+}
+
 /** Cover logos, decoded once from the encrypted library and dropped when Write locks. */
 object CoverLogos {
     @Volatile var loader: ((String) -> ImageBitmap?)? = null
@@ -249,4 +320,11 @@ object CoverLogos {
     private fun close(a: Int, b: Int, tol: Int): Boolean =
         abs(((a shr 16) and 0xff) - ((b shr 16) and 0xff)) <= tol && abs(((a shr 8) and 0xff) - ((b shr 8) and 0xff)) <= tol && abs((a and 0xff) - (b and 0xff)) <= tol
 
+}
+
+/** A notebook's colour as shown on this screen: [Pour.accentOf], moved just enough to stand out on the background. */
+@androidx.compose.runtime.Composable
+fun bookAccent(b: Notebook?): Color {
+    val p = LocalPalette.current
+    return if (b == null) p.line else PaperStyles.readable(Pour.accentOf(b), p.bg, 3f)
 }

@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -47,7 +49,74 @@ class StoreShotsTest {
     private fun ComposeUiTest.shot(set: String, name: String) {
         waitForIdle()
         val out = Paths.get(System.getProperty("user.dir"), "build", "store-shots", set).also { Files.createDirectories(it) }
-        Files.write(out.resolve("$name.png"), Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        // The window, with any pop-ups (menus, sheets) laid on top.
+        val roots = onAllNodes(isRoot())
+        val count = roots.fetchSemanticsNodes().size
+        val base = roots[0].captureToImage()
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(base.width, base.height)
+        surface.canvas.drawImage(Image.makeFromBitmap(base.asSkiaBitmap()), 0f, 0f)
+        for (i in 1 until count) {
+            val b = roots[i].fetchSemanticsNode().boundsInRoot
+            surface.canvas.drawImage(Image.makeFromBitmap(roots[i].captureToImage().asSkiaBitmap()), b.left, b.top)
+        }
+        Files.write(out.resolve("$name.png"), surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes)
+    }
+
+    /** Sharing a note: the sheet over the note, on the note's own (ruled) paper. */
+    private fun ComposeUiTest.shareShot(set: String, title: String) {
+        onAllNodesWithText(title)[0].performClick(); waitForIdle()
+        onAllNodesWithContentDescription("More")[0].performClick(); waitForIdle()
+        onAllNodesWithText("Share…")[0].performClick()
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithContentDescription("Preview").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle(); shot(set, "15-share")
+        onAllNodesWithContentDescription("Close").onLast().performClick(); waitForIdle()
+    }
+
+    /** Simple mode's slides: the first-run choice, notes, a new note with its reminder choices, and settings. */
+    private fun ComposeUiTest.simpleShots(set: String, state: AppState, phone: Boolean) {
+        if (phone) {
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("mode-chooser").fetchSemanticsNodes().isNotEmpty() }
+            onAllNodesWithTag("mode-simple")[0].performClick(); waitForIdle(); shot(set, "20-simple-choose")
+            onAllNodesWithTag("mode-continue")[0].performClick()
+        } else state.updateSecure { it.copy(mode = "simple") }
+        state.updateSecure { it.copy(simpleBackupAsked = true, simplePlanner = !phone) }
+        waitForText("Brand refresh")
+        if (!phone) { onAllNodesWithText("Lisbon, day two")[0].performClick(); waitForIdle() }
+        shot(set, "21-simple-notes")
+        onAllNodesWithContentDescription("New note")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("simple-list").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onAllNodesWithTag("block")[0].performTextInput("Call the plumber about the boiler")
+        // Saved (the list shows it) before the picture is taken.
+        waitUntil(timeoutMillis = 10_000) { state.session!!.notes.active().any { it.plainText().contains("plumber") } }
+        Thread.sleep(300); waitForIdle()
+        onAllNodesWithTag("simple-remind")[0].performClick(); waitForText("Tomorrow morning")
+        shot(set, "22-simple-note")
+        onAllNodesWithTag("remind-tomorrow")[0].performClick(); waitForIdle()
+        if (phone) { onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle(); onAllNodesWithTag("simple-settings")[0].performClick() }
+        else onAllNodesWithTag("tab-settings")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("simple-settings-page").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle(); shot(set, "23-simple-settings")
+    }
+
+    @Test fun `simple mode screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        runDesktopComposeUiTest(1200, 1920) {
+            val d = Files.createTempDirectory("simple-phone")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false, askMode = true, askModeOnWindows = true)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(2.625f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s)
+            simpleShots("phone", state, phone = true)
+            state.lock()
+        }
+        runDesktopComposeUiTest(1920, 1080) {
+            val d = Files.createTempDirectory("simple-win")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(1.25f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s)
+            simpleShots("windows", state, phone = false)
+            state.lock()
+        }
     }
 
     private fun ComposeUiTest.waitForText(t: String) = waitUntil(timeoutMillis = 15_000) { onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -170,6 +239,9 @@ class StoreShotsTest {
             waitForIdle(); shot("phone", "01-lock-first-run")
             val s = sample(state); state.attach(s)
             waitForText("Brand refresh"); shot("phone", "02-notes")
+            shareShot("phone", "Pasta for four"); onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
+            // (Back from a note in a notebook opens it as a book on a phone; close it to get back to the list.)
+            if (onAllNodesWithContentDescription("Close book").fetchSemanticsNodes().isNotEmpty()) { onAllNodesWithContentDescription("Close book")[0].performClick(); waitForIdle() }
             onAllNodesWithText("Lisbon, day two")[0].performClick(); waitForIdle(); shot("phone", "03-note")
             // Back from a note in a notebook opens the notebook as a book at that page.
             onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle(); Thread.sleep(600); waitForIdle(); shot("phone", "04-book")
@@ -196,6 +268,7 @@ class StoreShotsTest {
             val s = sample(state); state.attach(s)
             waitForText("Brand refresh")
             onAllNodesWithText("Brand refresh: kickoff")[0].performClick(); waitForIdle(); shot("windows", "02-notes")
+            shareShot("windows", "Brand refresh: kickoff")
             onAllNodesWithText("Travel journal")[0].performClick(); waitForIdle()
             onAllNodesWithContentDescription("Read as a book")[0].performClick(); waitForIdle()
             onAllNodesWithContentDescription("Next page")[0].performClick(); waitForIdle(); Thread.sleep(800); waitForIdle(); shot("windows", "04-book")

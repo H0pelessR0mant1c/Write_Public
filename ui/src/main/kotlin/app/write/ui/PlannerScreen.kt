@@ -111,7 +111,9 @@ fun PlannerScreen(state: AppState, session: Library.Session, compact: Boolean, o
     val books by repo.notebooks.collectAsState()
     val planner = remember(session) { Planner(repo) }
     val prefs = state.securePrefs
-    val side = prefs.currentSide
+    val simple = LocalSimple.current
+    // Simple mode: one planner (no work/personal split), Today and Week, mood and water.
+    val side = if (simple) "" else prefs.currentSide
     val book = remember(books, side) { planner.book(side) }
     // The planner notebook is made the first time the planner opens (one per side when work and personal are apart),
     // and two pages made for one day on two devices are merged.
@@ -140,12 +142,12 @@ fun PlannerScreen(state: AppState, session: Library.Session, compact: Boolean, o
             PlanView.WEEK, PlanView.MONTH -> date.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.UK))
             PlanView.YEAR -> date.year.toString()
         }) {
-            IconButton(Icons.scan, "Scan a receipt, bill or list", modifier = Modifier.testTag("plan-scan-open").tourTarget("plan-scan-open")) { scanning = true }
+            if (!simple) IconButton(Icons.scan, "Scan a receipt, bill or list", modifier = Modifier.testTag("plan-scan-open").tourTarget("plan-scan-open")) { scanning = true }
             IconButton(Icons.share, "Share this page", modifier = Modifier.testTag("plan-share")) { view = PlanView.DAY; sharing = true }
         }
         Column(Modifier.padding(horizontal = 16.dp)) {
-            if (prefs.split) SideSwitch(state)
-            Segmented(PlanView.entries.map { it to it.label }, view, Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("plan-views").tourTarget("plan-views"), fill = true) { view = it }
+            if (prefs.split && !simple) SideSwitch(state)
+            Segmented((if (simple) listOf(PlanView.DAY, PlanView.WEEK) else PlanView.entries).map { it to if (simple && it == PlanView.DAY) "Today" else it.label }, view, Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("plan-views").tourTarget("plan-views"), fill = true) { view = it }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -178,7 +180,7 @@ fun PlannerScreen(state: AppState, session: Library.Session, compact: Boolean, o
     if (scanning) PlannerScanSheet(state, planner, book.id, if (view == PlanView.DAY) date else today, setup, if (prefs.split) prefs.side else "", onClose = { scanning = false })
     if (sharing) ShareSheet("Share ${date.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK))}", "Write planner $date",
         build = { withPrivate -> dayLines(pages[date], pages, scheduleOn(all.values, books, date, side), date, setup, withPrivate, side) },
-        hasPrivate = setup.trackers.any { it.private }, onClose = { sharing = false })
+        hasPrivate = setup.trackers.any { it.private }, onClose = { sharing = false }, startPaper = sharePaperFor(book))
     sheet?.let { t -> ReminderSheet(state, repo, t, onClose = { r -> sheet = null; if (r != null && r.startsWith("open:")) onOpenNote(r.removePrefix("open:")) }) }
 }
 
@@ -237,9 +239,19 @@ private fun DayView(state: AppState, planner: Planner, bookId: String, setup: Pl
         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 
     val allTodos = page?.blocks?.filterIsInstance<Block.Check>().orEmpty()
-    val top = Planner.topOf(page)
-    // The sections in the order you chose, without the ones you've hidden (Arrange, below).
-    for (section in setup.shownSections()) when (section) {
+    val simple = LocalSimple.current
+    val top = if (simple) emptyList() else Planner.topOf(page)
+    // Simple mode: two fixed trackers, mood and water (the ones you have, or new ones; values keep their ids).
+    val shownTrackers = if (!simple) setup.trackers else listOf(TrackerKind.MOOD, TrackerKind.WATER).mapNotNull { k ->
+        setup.trackers.firstOrNull { it.kind == k } ?: TrackerCatalogue.groups.flatMap { it.second }.firstOrNull { it.kind == k }
+    }
+    // A change made here (the water container, say) is merged into the full list, so no other tracker is lost.
+    val saveSetup: (PlannerSetup) -> Unit = { upd ->
+        planner.saveSetup(bookId, upd.copy(trackers = setup.trackers.map { t -> upd.trackers.firstOrNull { it.id == t.id } ?: t } +
+            upd.trackers.filter { u -> setup.trackers.none { it.id == u.id } }))
+    }
+    // The sections in the order you chose, without the ones you've hidden (Arrange, below); Simple mode's are fixed.
+    for (section in if (simple) listOf("schedule", "todos", "notes", "trackers") else setup.shownSections()) when (section) {
         "schedule" -> {
         SectionLabel("Schedule · reminders and events")
         val sched = scheduleOn(notes, books, date, side)
@@ -248,13 +260,13 @@ private fun DayView(state: AppState, planner: Planner, bookId: String, setup: Pl
             sched.forEach { n ->
                 val r = n.reminder!!
                 // The colour of the notebook it's attached to, or else the accent colour.
-                val colour = books[n.notebookId]?.color?.let { parseColor(it) } ?: p.accent
+                val colour = books[n.notebookId]?.let { bookAccent(it) } ?: p.accent
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onEvent(n.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (r.allDay) "All day" else Instant.ofEpochMilli(r.dueAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")),
                         style = Type.small, color = p.muted, modifier = Modifier.width(52.dp))
                     val nb = books[n.notebookId]
                     // An abstract (ink pour) notebook shows a strip of its own pour, not just one colour.
-                    if (nb?.cover == "abstract") Canvas(Modifier.size(width = 4.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).testTag("schedule-pour")) { pour(nb, small = true) }
+                    if (nb?.cover == "abstract") Canvas(Modifier.size(width = 4.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).testTag("schedule-pour")) { pourSlice(nb) }
                     else Box(Modifier.size(width = 3.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).background(PaperStyles.readable(colour, p.s1, 3f)))
                     Spacer(Modifier.width(10.dp))
                     if (r.icon.isNotEmpty()) { ReminderIcon(r.icon, p.muted, 18.dp); Spacer(Modifier.width(8.dp)) }
@@ -302,24 +314,24 @@ private fun DayView(state: AppState, planner: Planner, bookId: String, setup: Pl
         "trackers" -> {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Trackers", Modifier.weight(1f))
-            Text("Edit trackers", style = Type.small, color = p.accent, modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(99.dp)).clickable(onClick = onTrackers)
+            if (!simple) Text("Edit trackers", style = Type.small, color = p.accent, modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(99.dp)).clickable(onClick = onTrackers)
                 .padding(horizontal = 8.dp, vertical = 4.dp).testTag("edit-trackers").tourTarget("edit-trackers"))
         }
-        if (setup.trackers.isEmpty()) Text("No trackers. Pick some with Edit trackers: mood, water, sleep, spending and more.", style = Type.small, color = p.muted)
+        if (shownTrackers.isEmpty()) Text("No trackers. Pick some with Edit trackers: mood, water, sleep, spending and more.", style = Type.small, color = p.muted)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val full = maxWidth
             val cols = if (full > 560.dp) 3 else 2
             val w = (full - 10.dp * (cols - 1)) / cols
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                setup.trackers.forEach { t ->
+                shownTrackers.forEach { t ->
                     val wide = t.kind == TrackerKind.TEXT || t.kind == TrackerKind.MONEY || t.kind == TrackerKind.WATER
-                    Box(Modifier.width(if (wide) full else w)) { TrackerTile(planner, bookId, setup, pages, t, date, onSetup = { planner.saveSetup(bookId, it) }) }
+                    Box(Modifier.width(if (wide) full else w)) { TrackerTile(planner, bookId, setup.copy(trackers = shownTrackers), pages, t, date, onSetup = saveSetup) }
                 }
             }
         }
         }
     }
-    Text("Arrange this page", style = Type.small, color = p.accent, modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
+    if (!simple) Text("Arrange this page", style = Type.small, color = p.accent, modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
         .clickable(onClick = onArrange).padding(vertical = 6.dp).testTag("arrange"), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 }
 
@@ -356,7 +368,7 @@ private fun TrackerTile(planner: Planner, bookId: String, setup: PlannerSetup, p
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t.name, style = Type.label, color = p.muted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (t.kind in setOf(TrackerKind.WATER, TrackerKind.MONEY, TrackerKind.CHECKS, TrackerKind.NUMBER, TrackerKind.HOURS, TrackerKind.MINUTES))
-                IconButton(Icons.gear, "${t.name}: limits", size = 26.dp, modifier = Modifier.testTag("tracker-settings-${t.id}")) { settings(t) }
+                if (!LocalSimple.current) IconButton(Icons.gear, "${t.name}: limits", size = 26.dp, modifier = Modifier.testTag("tracker-settings-${t.id}")) { settings(t) }
             if (t.private) Text("Private", style = Type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = p.accent,
                 modifier = Modifier.background(p.accent.copy(alpha = 0.14f), RoundedCornerShape(99.dp)).padding(horizontal = 7.dp, vertical = 1.dp))
         }

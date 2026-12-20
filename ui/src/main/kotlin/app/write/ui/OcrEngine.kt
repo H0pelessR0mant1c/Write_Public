@@ -14,7 +14,9 @@ import java.security.MessageDigest
 class Argb(val width: Int, val height: Int, val px: IntArray)
 
 /**
- * On-device text recognition with PaddleOCR models (Apache-2.0) run by ONNX Runtime.
+ * On-device text recognition with PaddleOCR's PP-OCRv6 small models (Apache-2.0) run by ONNX Runtime. Chosen over
+ * PP-OCRv3/v5 (1.6.6 and earlier) on the owner's private photo set: handwriting 30% to 50% of words read, printed
+ * 89% to 91%, at the same speed.
  * Nothing leaves the device: the models are bundled in the app and checked against pinned SHA-256 sums before use,
  * so a swapped model file is refused rather than run.
  *
@@ -26,20 +28,20 @@ class OnnxOcr(
     private val detLimit: Int = LIMIT,
     /** Read each line along its own slant (true), or as an upright rectangle around it (1.6.0 and earlier). */
     private val rotated: Boolean = true,
-    private val detFile: String = "det.onnx",
-    private val recFile: String = "rec-en.onnx",
-    private val dictFile: String = "dict-en.txt",
+    private val detFile: String = "det-v6.onnx",
+    private val recFile: String = "rec-v6.onnx",
+    private val dictFile: String = "dict-v6.txt",
     private val pinned: Map<String, String> = PINNED,
     /** Feed colour channels blue, green, red, the order PaddleOCR's models were trained with. */
-    private val bgr: Boolean = false,
+    private val bgr: Boolean = true,
     /** Also look for text in full-detail tiles of a large photo (small, distant text). */
     private val tiles: Boolean = false,
     /** Read unsure, upside-down or sideways lines the other way round too, keeping the surer reading. */
     private val turn: Boolean = false,
     /** How far each found line is grown back out (the detector finds a shrunk core of each line). */
-    private val unclip: Float = 1.8f,
+    private val unclip: Float = 1.5f,
     /** Extra room at both ends of a line, as a share of its height, so first and last letters aren't cut off. */
-    private val endPad: Float = 0.4f,
+    private val endPad: Float = 0.2f,
     /**
      * A handwriting reader (TrOCR: an image encoder and a text decoder, plus its token list), used per line: lines the
      * printed reader is unsure of, or that don't come out as real words, are read again by it and the better reading
@@ -91,11 +93,24 @@ class OnnxOcr(
     override suspend fun readLines(image: Argb): List<app.write.core.scan.TextLine> = withContext(Dispatchers.Default) {
         lock.withLock {
             val m = open()
-            linesOf(m, image).mapNotNull { (b0, t, conf) ->
+            dropStrays(linesOf(m, image).mapNotNull { (b0, t, conf) ->
                 val text = t.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 app.write.core.scan.TextLine(b0.x0 / image.width, b0.y0 / image.height, b0.x1 / image.width, b0.y1 / image.height, text, conf, AccentMarks.leftOf(image, b0.x0, b0.y0, b0.x1, b0.y1))
-            }
+            })
         }
+    }
+
+    /**
+     * The reader knows 50 languages, so on an English page it sometimes reads a keycap, a speck or a glint as a lone
+     * Chinese or Japanese character. When a page is clearly in Latin letters, such short lines made only of those
+     * characters are dropped. A page that is mostly Chinese keeps them all.
+     */
+    internal fun dropStrays(lines: List<app.write.core.scan.TextLine>): List<app.write.core.scan.TextLine> {
+        fun cjk(c: Char) = Character.UnicodeScript.of(c.code).let { it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA || it == Character.UnicodeScript.HANGUL }
+        var latin = 0; var east = 0
+        for (l in lines) if (l.confidence >= 0.9f) for (c in l.text) { if (cjk(c)) east++ else if (c.isLetter()) latin++ }
+        if (latin < 20 || east * 10 > latin) return lines
+        return lines.filterNot { l -> val t = l.text.filterNot { it.isWhitespace() }; t.length <= 3 && t.any(::cjk) && t.all { cjk(it) || !it.isLetterOrDigit() } }
     }
 
     /**
@@ -474,9 +489,9 @@ class OnnxOcr(
 
         /** SHA-256 of the bundled models (PaddleOCR PP-OCRv3 mobile detector, PP-OCRv5 English recogniser). */
         val PINNED = mapOf(
-            "det.onnx" to "ee40e80071ba3a320d4efda75f3e22047a7d049e9bf7bcaaf9daea23fc21b935",
-            "rec-en.onnx" to "4e16deb22c4da6468bdca539b2cd3c8687825538b67109177c47d359ab994cd7",
-            "dict-en.txt" to "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6",
+            "det-v6.onnx" to "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+            "rec-v6.onnx" to "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+            "dict-v6.txt" to "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
         )
 
         /** Bilinear resample of a source rectangle into [w]×[h], RGB channels 0..1, planar (channel, y, x). */

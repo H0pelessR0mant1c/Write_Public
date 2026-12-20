@@ -77,6 +77,8 @@ object Columns {
     const val SIDEBAR_FOLD = 140f
     const val SIDEBAR_FOLDED = 64f
     const val LIST_MIN = 220f
+    /** Dragging the notes list this much narrower than its least width folds it into the sidebar, under the notebooks. */
+    const val LIST_FOLD = 150f
     /** No fixed upper limit: the list can take everything but the note's own room. */
     const val LIST_MAX = 4000f
     /** The note always keeps at least this much room. */
@@ -154,7 +156,23 @@ data class SecurePrefs(
     val historyAll: Boolean = false,
     /** Parts of Write whose first-run tour has been seen (or skipped): "notes", "reminders", "planner", "vault", "devices". */
     val toursSeen: Set<String> = emptySet(),
+    // ---- 1.6.7: Simple mode ----
+    /** How Write looks: "simple" or "everything"; empty until the person picks one (asked once, no default). */
+    val mode: String = "",
+    /** Simple mode's optional tabs, off at first. */
+    val simpleVault: Boolean = false,
+    val simplePlanner: Boolean = false,
+    /** Simple mode's notes: as cards (true) or as a list (false, the everyday one). */
+    val simpleCards: Boolean = false,
+    /** Simple mode asked once about automatic backups (picked a folder or said later; Settings has it either way). */
+    val simpleBackupAsked: Boolean = false,
 ) {
+    /** Simple mode: notes and to-dos, nothing to tune. Switching back and forth never deletes or moves anything. */
+    val simple: Boolean get() = mode == "simple"
+
+    /** Simple mode's bar: Notes and To-dos, then the planner and the vault if they've been turned on (four at most). */
+    fun simpleBar(): List<Tab> = listOfNotNull(Tab.NOTES, Tab.REMINDERS, Tab.PLANNER.takeIf { simplePlanner }, Tab.VAULT.takeIf { simpleVault })
+
     /** The bottom bar's tabs, in order (Settings is added at the end, or the start when left-handed). */
     fun bar(): List<Tab> {
         val keys = barTabs ?: (listOf("notes", "reminders", "planner", "vault") + if (devicesInBar) listOf("devices") else emptyList()).let { if (it.size > 4) it - "planner" else it }
@@ -174,6 +192,10 @@ class AppState(
     private val networkSync: Boolean = true,
     /** First-run tours (tests switch them off with sync, unless a test is about the tour). */
     val showTours: Boolean = networkSync,
+    /** Ask Simple or Everything the first time (tests skip it with sync and get Everything, unless they're about it). */
+    val askMode: Boolean = networkSync,
+    /** Windows opens in Everything without asking, for now; tests of the question set this to ask there too. */
+    val askModeOnWindows: Boolean = false,
 ) {
     val library = Library(dataDir.resolve("library"), clock, platformName)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -398,6 +420,12 @@ class AppState(
     }
 
     fun setAutoLock(minutes: Int) = updateSecure { it.copy(autoLockMinutes = minutes.coerceIn(1, 60)) }
+
+    /** Simple mode is on (see [SecurePrefs.simple]). */
+    val simple: Boolean get() = securePrefs.simple
+
+    /** Simple or Everything hasn't been picked yet, and this copy of Write asks (it does, outside tests). */
+    val choosingMode: Boolean get() = askMode && securePrefs.mode.isEmpty()
 
     fun updateSecure(f: (SecurePrefs) -> SecurePrefs) {
         val s = session ?: return

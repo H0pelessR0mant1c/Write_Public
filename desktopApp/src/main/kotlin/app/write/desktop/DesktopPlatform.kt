@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import java.awt.SystemTray
@@ -65,10 +66,19 @@ class DesktopPlatform : Platform {
             delete = { runCatching { Files.deleteIfExists(path) }.getOrDefault(false) }) { Files.newInputStream(path) }
     }
 
+    /**
+     * Shows a modal dialog without blocking the coroutine that asked for it. A modal dialog runs its own event loop;
+     * opened straight from a coroutine, that loop ran other screen work (the vault's lock countdown, for one) in the
+     * middle of the asking coroutine, which then failed ("Symbol cannot be cast to PickedFile"). So the coroutine
+     * suspends first, the dialog opens in an event of its own, and its answer resumes the coroutine afterwards.
+     */
+    private suspend fun <T> modal(show: () -> T): T = suspendCancellableCoroutine { c ->
+        java.awt.EventQueue.invokeLater { val r = runCatching(show); if (c.isActive) c.resumeWith(r) }
+    }
+
     override suspend fun pick(kind: PickKind): PickedFile? {
         val d = dialog(kind, false)
-        d.isVisible = true
-        val f = d.file ?: return null
+        val f = modal { d.isVisible = true; d.file } ?: return null
         return picked(Paths.get(d.directory ?: "", f))
     }
 
@@ -91,8 +101,8 @@ class DesktopPlatform : Platform {
 
     override suspend fun pickMany(kind: PickKind): List<PickedFile> {
         val d = dialog(kind, true)
-        d.isVisible = true
-        return d.files.orEmpty().mapNotNull { picked(it.toPath()) }
+        val files = modal { d.isVisible = true; d.files.orEmpty() }
+        return files.mapNotNull { picked(it.toPath()) }
     }
 
     // ---- Clipboard: kept out of Windows clipboard history and cloud clipboard, cleared after 30 seconds ----
@@ -352,8 +362,7 @@ class DesktopPlatform : Platform {
     override suspend fun save(suggestedName: String, mime: String, write: (OutputStream) -> Unit): Boolean {
         val d = FileDialog(null as Frame?, "Save", FileDialog.SAVE)
         d.file = safeName(suggestedName)
-        d.isVisible = true
-        val f = d.file ?: return false
+        val f = modal { d.isVisible = true; d.file } ?: return false
         val target = Paths.get(d.directory, f)
         // Write next to the target, then rename, so a failed save never leaves half a file behind.
         val tmp = target.resolveSibling(".${target.fileName}.part")
@@ -366,7 +375,7 @@ class DesktopPlatform : Platform {
 
     override val canPickFolder = true
 
-    override suspend fun pickFolder(): String? = withContext(Dispatchers.Swing) {
+    override suspend fun pickFolder(): String? = modal {
         val c = javax.swing.JFileChooser().apply {
             dialogTitle = "Folder for automatic backups"
             fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
@@ -376,6 +385,13 @@ class DesktopPlatform : Platform {
     }
 
     override fun folderLabel(token: String): String = token
+
+    override fun defaultBackupFolder(): String? = runCatching {
+        // ("write.documents" stands in for Documents in tests, so they never write into a real home folder.)
+        val docs = System.getProperty("write.documents")?.let { Paths.get(it) }
+            ?: Paths.get(System.getProperty("user.home"), "Documents").takeIf { Files.isDirectory(it) } ?: Paths.get(System.getProperty("user.home"))
+        Files.createDirectories(docs.resolve("Write backups")).toAbsolutePath().toString()
+    }.getOrNull()
 
     private fun inFolder(token: String, name: String): java.nio.file.Path? {
         val dir = runCatching { Paths.get(token) }.getOrNull() ?: return null
