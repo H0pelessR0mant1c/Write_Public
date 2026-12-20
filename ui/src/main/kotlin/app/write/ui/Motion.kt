@@ -31,6 +31,14 @@ object Motion {
             androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(QUICK))
         val enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(ENTER, delayMillis = 40)) +
             androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(ENTER, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = if (opening) 0.94f else 1.02f)
+        if (closing && !opening) {
+            // Back to the notes: the full screen (a book, the studio) leaves as one solid sheet, sliding down and away
+            // over the notes, which settle in underneath. Nothing half-transparent is ever laid over the list.
+            val under = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(EXIT), initialAlpha = 0.55f) +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(EXIT, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.97f)
+            val away = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(EXIT, easing = androidx.compose.animation.core.FastOutLinearInEasing)) { it }
+            return (under togetherWith away).apply { targetContentZIndex = 0f }
+        }
         val exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(EXIT)) +
             androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(EXIT, easing = androidx.compose.animation.core.FastOutSlowInEasing), targetScale = if (closing) 0.94f else 1.02f)
         return (enter togetherWith exit).apply { targetContentZIndex = if (opening) 1f else 0f }

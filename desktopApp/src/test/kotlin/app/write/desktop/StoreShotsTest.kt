@@ -3,6 +3,7 @@ package app.write.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -97,6 +98,41 @@ class StoreShotsTest {
         else onAllNodesWithTag("tab-settings")[0].performClick()
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("simple-settings-page").fetchSemanticsNodes().isNotEmpty() }
         waitForIdle(); shot(set, "23-simple-settings")
+    }
+
+    /** Your own pour: a new notebook in the studio, an abstract cover poured from four picked colours. */
+    private fun ComposeUiTest.mixShot(set: String, phone: Boolean) {
+        if (phone) { onAllNodesWithContentDescription("Notebooks")[0].performClick(); waitForIdle() }
+        onAllNodesWithText("New notebook")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("notebook-name").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodes(hasSetTextAction() and hasAnyAncestor(hasTestTag("notebook-name")))[0].performTextInput("Sketches")
+        onAllNodesWithText("Abstract")[0].performClick(); waitForIdle()
+        onNodeWithTag("pour-mix").performScrollTo().performClick(); waitForIdle()
+        for ((i, name) in listOf("Navy", "Teal", "Coral", "Champagne").withIndex()) {
+            onNodeWithTag("mix-slot-$i").performScrollTo().performClick()
+            onNodeWithTag("colour-$name").performScrollTo().performClick()
+        }
+        onNodeWithTag("mix-slot-2").performScrollTo().performClick()
+        // The big cover at the top with the mix under it on a PC; on a phone, the mix with its small cover.
+        if (phone) onNodeWithTag("mix-preview").performScrollTo() else onNodeWithTag("studio-preview").performScrollTo()
+        Thread.sleep(800); waitForIdle(); shot(set, "16-pour-mix")
+        onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
+    }
+
+    @Test fun `pour mix screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        runDesktopComposeUiTest(1200, 1920) {
+            val state = AppState(Files.createTempDirectory("mix-phone"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(2.625f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            mixShot("phone", phone = true); state.lock()
+        }
+        runDesktopComposeUiTest(1920, 1080) {
+            val state = AppState(Files.createTempDirectory("mix-win"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(1.25f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            mixShot("windows", phone = false); state.lock()
+        }
     }
 
     @Test fun `simple mode screens`() {

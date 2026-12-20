@@ -346,7 +346,9 @@ fun NotesScreen(state: AppState, session: Library.Session, compact: Boolean, nav
             // exit has played, so a closed book animates away instead of vanishing.
             androidx.compose.animation.AnimatedContent(Screen(kind, reading, studio), Modifier.fillMaxSize(), contentKey = { it.kind },
                 transitionSpec = { Motion.screens(targetState.kind != "notes", initialState.kind != "notes") }, label = "screen") { sc ->
-            Box(Modifier.fillMaxSize()) { when (sc.kind) {
+            // Each screen is solid (the theme's ground behind it), so one never shows through another in a transition.
+            // Full screens carry a soft shadow at their edges, seen only while one moves over the notes.
+            Box(Modifier.fillMaxSize().then(if (sc.kind != "notes") Modifier.shadow(14.dp) else Modifier).background(LocalPalette.current.bg)) { when (sc.kind) {
                 "studio" -> NotebookStudio(state, repo, sc.studio ?: StudioTarget.New, onClose = { nav.studio = null }, onCreated = { b -> nav.studio = null; nav.show(Filter.Book(b.id)) },
                     onDeleted = { nav.studio = null; nav.show(Filter.All); notice = "Notebook deleted. Its notes are in Unsorted." })
                 "book" -> BookReader(state, repo, sc.reading ?: ALL_BOOKS, nav.readAt, compact,

@@ -94,7 +94,7 @@ fun NotebookStudio(state: AppState, repo: NoteRepository, target: StudioTarget, 
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             // Preview: cover and an open page.
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("studio-preview"), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(b.copy(name = name.ifEmpty { "Notebook" }), Modifier.size(width = 150.dp, height = 206.dp).shadow(12.dp, RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)))
                 Spacer(Modifier.width(14.dp))
                 PaperSwatch(b, Modifier.size(width = 120.dp, height = 166.dp).shadow(6.dp, RoundedCornerShape(4.dp)), lines = true)
@@ -116,9 +116,22 @@ fun NotebookStudio(state: AppState, repo: NoteRepository, target: StudioTarget, 
                     Segmented(Covers.materials, b.cover, fill = true) { m -> b = b.copy(cover = m, finish = "") }
                     SectionLabel("Finish")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Covers.finishes[b.cover].orEmpty().forEach { (k, l) -> Chip(l, on = Covers.finish(b) == k) { b = b.copy(finish = k) } }
+                        Covers.finishes[b.cover].orEmpty().forEach { (k, l) ->
+                            if (k == Pour.MIX) Box(Modifier.testTag("pour-mix")) {
+                                // Your own mix starts from the pour on screen, so a palette you nearly like is a start.
+                                Chip(l, on = Pour.isMix(Covers.finish(b))) {
+                                    if (!Pour.isMix(Covers.finish(b))) {
+                                        val now = Pour.colours(Covers.finish(b), hexColor(b.color) ?: Color(0xFF8A3329))
+                                        b = b.copy(finish = Pour.mixKey(now), color = Pour.toHex(now[1]))
+                                    }
+                                }
+                            } else Chip(l, on = Covers.finish(b) == k) { b = b.copy(finish = k) }
+                        }
                     }
-                    SectionLabel("Colour")
+                    val mixing = b.cover == "abstract" && Pour.isMix(Covers.finish(b))
+                    if (mixing) PourMix(b) { b = it }
+                    if (!mixing) SectionLabel("Colour")
+                    if (!mixing) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Covers.colours.forEach { c ->
                             val on = b.color.equals(c, ignoreCase = true)
@@ -129,6 +142,7 @@ fun NotebookStudio(state: AppState, repo: NoteRepository, target: StudioTarget, 
                     var more by remember { mutableStateOf(NamedColours.name(b.color) != null) }
                     Row(Modifier.padding(top = 8.dp)) { Pill(if (more) "Fewer colours" else "More colours", icon = Icons.palette) { more = !more } }
                     if (more) NamedColourPicker(b.color, emptyList(), onPick = { b = b.copy(color = it) }, onCustom = { b = b.copy(color = it) })
+                    }
                     if (b.cover == "abstract") Row(Modifier.padding(top = 8.dp)) {
                         Pill("Pour again", icon = Icons.undo) { b = b.copy(seed = kotlin.random.Random.nextInt().let { if (it == 0) 1 else it }) }
                     }
@@ -280,4 +294,39 @@ private fun LogoSection(b: Notebook, onChange: (Notebook) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Covers.logoFinishes.forEach { (k, l) -> Chip(l, on = b.logoFinish == k) { onChange(b.copy(logoFinish = k)) } }
     }
+}
+
+
+/**
+ * Your own pour: four colours of your choosing, poured together the same way as the ready-made palettes. Tap a
+ * colour to change it, from the named colours or any colour by its code; "Pour again" (below) folds them anew.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PourMix(b: Notebook, onChange: (Notebook) -> Unit) {
+    val p = LocalPalette.current
+    val cs = Pour.mixOf(Covers.finish(b)) ?: Pour.colours(Covers.finish(b), hexColor(b.color) ?: Color(0xFF8A3329))
+    var slot by remember { mutableStateOf(0) }
+    fun set(i: Int, hex: String) {
+        val c = hexColor(hex) ?: return
+        val next = cs.toMutableList().also { it[i] = c }
+        onChange(b.copy(finish = Pour.mixKey(next), color = Pour.toHex(Pour.ordered(next)[1])))
+    }
+    SectionLabel("Your mix")
+    Text("Four colours, poured together. They run from the darkest to the lightest, whatever order you pick them in.",
+        style = Type.small, color = p.muted)
+    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The pour itself, small, so it can be watched while colours change (the big cover is scrolled away by now).
+        CoverArt(b.copy(name = ""), Modifier.size(width = 58.dp, height = 80.dp).shadow(6.dp, RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp)).testTag("mix-preview"))
+        cs.forEachIndexed { i, c ->
+            val on = i == slot
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(c).border(if (on) 3.dp else 1.dp, if (on) p.fg else p.line, CircleShape)
+                    .clickable { slot = i }.testTag("mix-slot-$i"))
+                Text(Pour.toHex(c), style = Type.small.copy(fontSize = 10.5.sp), color = if (on) p.fg else p.muted, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+    }
+    Text("Changing colour ${slot + 1}:", style = Type.small, color = p.muted, modifier = Modifier.padding(top = 10.dp))
+    NamedColourPicker(Pour.toHex(cs[slot]), emptyList(), onPick = { set(slot, it) }, onCustom = { set(slot, it) })
 }

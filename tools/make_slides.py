@@ -37,6 +37,7 @@ SLIDES = [
     ("11a-simple", "A kayak, not a yacht.", "Simple mode is for writing things down without tuning anything: notes and to-dos. Write asks which way you'd like it the first time; nothing is picked for you.", "20-simple-choose", "21-simple-notes"),
     ("11b-simple-note", "Tap +, and write.", "One bar for a list, a picture, a drawing, scanned text or a reminder. Later today, tomorrow morning or Monday, in one tap.", "22-simple-note", "22-simple-note"),
     ("11c-simple-same", "Simpler, not less private.", "The same encryption, sync, history and backups. Add the planner or the vault when you want them; switching back to everything loses nothing.", "23-simple-settings", "23-simple-settings"),
+    ("13-pour-mix", "Pour your own.", "Pick four colours and Write pours them together, folding and veining like ink in water. Pour again for a new one; no two covers are alike.", "16-pour-mix", "16-pour-mix"),
     ("12-share", "Share a note as a page.", "An image, an A4 PDF or plain text, on Write's papers with the text on its rules, pictures and tables included. Saved, or sent to an app; never uploaded.", "15-share", "15-share"),
     ("07-sync", "Sync between your own devices only.", "Over your own Wi-Fi, end-to-end encrypted. No server in between.", "09-devices", "09-devices"),
     ("10-beta", "Beta", "Write is still in beta. Keep a backup of your library; feedback is welcome.", "02-notes", "02-notes"),

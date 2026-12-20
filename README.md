@@ -5,11 +5,11 @@ between your own devices with no cloud server in between.
 
 <a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
-## Download 1.6.7
+## Download 1.6.8
 
-- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.7) (`arm64-v8a` for
+- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.8) (`arm64-v8a` for
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
-- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.7),
+- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.8),
   built by this repository's GitHub Actions.
 - **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
   same files, checked against Hugging Face's checksums before they're attached.
@@ -59,7 +59,14 @@ welcome here.
 
 <img src="docs/slides/12-share.png" alt="Share a note as a page. An image, an A4 PDF or plain text, on Write&#x27;s papers with the text on its rules, pictures and tables included. Saved, or sent to an app; never uploaded. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
-**Status: 1.6.7, beta.**
+<img src="docs/slides/13-pour-mix.png" alt="Pour your own. Pick four colours and Write pours them together, folding and veining like ink in water. Pour again for a new one; no two covers are alike. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+**Status: 1.6.8, beta.**
+
+1.6.8: **Pour your own:** abstract covers get "Your mix", four colours you pick, poured together dark to light,
+with a live cover while you choose; it syncs with the notebook and marks its notes like any pour. **A cleaner way
+back:** leaving a book for the list, it slides away as one solid sheet instead of fading as a see-through page over
+the list.
 
 1.6.7: **Simple mode, "a kayak, not a yacht".** For writing things down without tuning anything: on a phone's first
 run Write asks Simple or Everything (nothing picked for you). Simple is Notes and To-dos: one list of every note, one

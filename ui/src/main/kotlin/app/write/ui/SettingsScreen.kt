@@ -388,7 +388,7 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
     }
 }
 
-const val VERSION = "1.6.7"
+const val VERSION = "1.6.8"
 
 /**
  * Anything that would stop reminders from appearing (notifications off, alarms not allowed, battery saving), each with

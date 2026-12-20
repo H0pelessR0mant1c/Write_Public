@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
@@ -28,7 +29,25 @@ object Pour {
     val palettes: List<Pair<String, String>> = listOf(
         "ink" to "Ink", "ocean" to "Ocean", "ember" to "Ember", "moss" to "Moss", "dusk" to "Dusk", "sunrise" to "Sunrise",
         "burgundy" to "Burgundy", "emerald" to "Emerald", "sapphire" to "Sapphire", "rosequartz" to "Rose quartz", "graphite" to "Graphite", "own" to "Your colour",
+        "mix" to "Your mix",
     )
+
+    /**
+     * Your own mix: four colours picked by the person, kept in the notebook's finish as "mix:#RRGGBB,…" so it syncs
+     * with the notebook (older copies of Write that don't know it pour from the notebook's colour instead). The
+     * colours pour from darkest to lightest whatever order they were picked in.
+     */
+    const val MIX = "mix"
+    fun isMix(finish: String) = finish == MIX || finish.startsWith("$MIX:")
+    fun mixOf(finish: String): List<Color>? {
+        if (!finish.startsWith("$MIX:")) return null
+        val cs = finish.removePrefix("$MIX:").split(',').mapNotNull { hexColor(it.trim()) }
+        return cs.takeIf { it.size == 4 }
+    }
+    fun mixKey(cs: List<Color>): String = "$MIX:" + cs.joinToString(",") { toHex(it) }
+    fun toHex(c: Color): String = "#%02X%02X%02X".format((c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
+    /** A mix's colours in pouring order, darkest first. */
+    fun ordered(cs: List<Color>): List<Color> = cs.sortedBy { it.luminance() }
 
     private val colours = mapOf(
         "ink" to listOf(0xFF0E0E10, 0xFF8E8780, 0xFFA27D96, 0xFFF4F1EC),
@@ -45,6 +64,7 @@ object Pour {
     )
 
     fun colours(key: String, base: Color): List<Color> = colours[key]?.map { Color(it) }
+        ?: mixOf(key)?.let { ordered(it) }
         ?: listOf(lerp(base, Color.Black, 0.65f), base, lerp(base, Color.White, 0.45f), lerp(base, Color.White, 0.9f))
 
     /**
