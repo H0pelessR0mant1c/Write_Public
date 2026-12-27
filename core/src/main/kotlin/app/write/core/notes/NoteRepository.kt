@@ -187,6 +187,8 @@ class NoteRepository(private val store: EncryptedStore, private val clock: () ->
 
     internal fun deleteFromSync(id: String, at: Long) {
         val n = _notes.value[id]
+        // Deleted for good on another device: its history goes too (as when a note is deleted for good here).
+        history.forget(id)
         if (n != null) { store.delete(NOTES, id); _notes.update { it - id }; collectBlobs(n.blobRefs()) }
         tombstones.add(id, at)
     }

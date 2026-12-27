@@ -669,7 +669,8 @@ private fun EditorTopBar(state: AppState, ed: EditorState, book: Notebook?, book
         }
     }
     if (shareOpen) NoteShareSheet(repo, ed.note, book, onClose = { shareOpen = false })
-    if (historyOpen) NoteHistorySheet(repo, ed.id, onRestore = { at -> if (ed.restoreVersion(at)) onNotice("Restored. What it was a moment ago is in History too.") }, onClose = { historyOpen = false })
+    if (historyOpen) NoteHistorySheet(repo, ed.id, onRestore = { at -> if (ed.restoreVersion(at)) onNotice("Restored. What it was a moment ago is in History too.") }, onClose = { historyOpen = false },
+        deviceName = { id -> state.session?.devices?.let { d -> if (id == d.me.value.id) null else d.peer(id)?.displayName ?: "another device" } })
 }
 
 @Composable

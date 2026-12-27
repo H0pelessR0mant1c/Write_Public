@@ -5,11 +5,11 @@ between your own devices with no cloud server in between.
 
 <a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
-## Download 1.6.8
+## Download 1.6.9
 
-- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.8) (`arm64-v8a` for
+- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.9) (`arm64-v8a` for
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
-- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.8),
+- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.9),
   built by this repository's GitHub Actions.
 - **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
   same files, checked against Hugging Face's checksums before they're attached.
@@ -61,7 +61,14 @@ welcome here.
 
 <img src="docs/slides/13-pour-mix.png" alt="Pour your own. Pick four colours and Write pours them together, folding and veining like ink in water. Pour again for a new one; no two covers are alike. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
-**Status: 1.6.8, beta.**
+<img src="docs/slides/14-history.png" alt="Every version, on every device. Earlier versions of each note sync with it, so a version kept on your laptop can be brought back on your phone. Nothing is dropped when two devices meet. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+**Status: 1.6.9, beta.**
+
+1.6.9: **Note history on every device.** Earlier versions sync with each note, both devices' versions kept when they
+meet and nothing dropped, pictures included; History says which device kept each one. Clearing history, or deleting a
+note for good, holds on every device. Each device keeps history by its own setting. Both devices need 1.6.9; with an
+older copy, history stays on each device as before.
 
 1.6.8: **Pour your own:** abstract covers get "Your mix", four colours you pick, poured together dark to light,
 with a live cover while you choose; it syncs with the notebook and marks its notes like any pour. **A cleaner way

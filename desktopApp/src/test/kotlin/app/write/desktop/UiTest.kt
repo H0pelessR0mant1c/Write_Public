@@ -686,6 +686,41 @@ class UiTest {
         state.lock()
     }
 
+    @Test fun `history says it syncs, in the sheet and in Settings`() {
+        for ((theme, w, h) in listOf(Triple(ThemeName.BLACK, 400, 860), Triple(ThemeName.PAPER, 1280, 820))) runDesktopComposeUiTest(w, h) {
+            val d = java.nio.file.Files.createTempDirectory("hist")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            val n = s.notes.create("Field notes", listOf(Block.Paragraph("a", "Walked the ridge at dawn; the fog lifted over the valley by nine and the river shone.")))
+            s.notes.update(s.notes.get(n.id)!!.copy(blocks = listOf(Block.Paragraph("a", ""))))
+            state.attach(s)
+            waitForText("Field notes")
+            onAllNodesWithText("Field notes")[0].performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("note-title").fetchSemanticsNodes().isNotEmpty() }
+            onAllNodesWithContentDescription("More")[0].performClick()
+            onNodeWithText("History").performClick()
+            waitForText("from all your devices")
+            val tag = if (theme == ThemeName.BLACK) "phone-black" else "wide-paper"
+            shot("82a-history-sheet-$tag")
+            state.lock()
+            // Settings › Notes › History, and the clear question.
+            state.library.unlock(pass.toCharArray()).let { state.attach(it) }
+            waitForText("Field notes")
+            if (w < 600) { onAllNodesWithText("Settings")[0].performClick() } else onAllNodesWithText("Settings")[0].performClick()
+            waitForIdle()
+            onNodeWithTag("settings-notes").performClick(); waitForIdle()
+            onNodeWithTag("history-size").performScrollTo()
+            waitForText("each of your devices keeps history")
+            shot("82b-history-settings-$tag")
+            onNodeWithText("Clear history").performClick()
+            waitForText("on your other devices when they next sync")
+            shot("82c-history-clear-$tag")
+            state.lock()
+        }
+    }
+
     @Test fun `a short tour the first time each part opens, once, skippable, and shown again from Settings`() = runDesktopComposeUiTest(400, 860) {
         val state = AppState(dir, argon2 = Argon2Params.FLOOR, networkSync = false, showTours = true)
         setContent { App(state, DesktopPlatform()) }

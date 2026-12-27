@@ -388,7 +388,7 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
     }
 }
 
-const val VERSION = "1.6.8"
+const val VERSION = "1.6.9"
 
 /**
  * Anything that would stop reminders from appearing (notifications off, alarms not allowed, battery saving), each with
@@ -847,7 +847,7 @@ private fun HistorySettings(state: AppState, session: Library.Session) {
     var size by remember { mutableStateOf(session.notes.history.size()) }
     var custom by remember { mutableStateOf(if (prefs.historyDays !in listOf(1, 3, 7, 14, 30)) prefs.historyDays.toString() else "") }
     var confirmClear by remember { mutableStateOf(false) }
-    Text("Each note keeps earlier versions, encrypted like the note: one every few minutes while you write, and always one before a lot is removed at once. Open a note's menu › History to bring one back.",
+    Text("Each note keeps earlier versions, encrypted like the note: one every few minutes while you write, and always one before a lot is removed at once. They sync with the note, so every device has all of them. Open a note's menu › History to bring one back.",
         style = Type.small, color = p.muted)
     Spacer(Modifier.height(8.dp))
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -859,7 +859,7 @@ private fun HistorySettings(state: AppState, session: Library.Session) {
         Spacer(Modifier.width(8.dp))
         Box(Modifier.width(110.dp)) { Field(custom, { v -> custom = v.filter(Char::isDigit).take(4); custom.toIntOrNull()?.takeIf { it >= 1 }?.let { d -> state.updateSecure { it.copy(historyDays = d, historyAll = false) } } }, "e.g. 60") }
     }
-    Text(if (prefs.historyAll) "Everything is kept, nothing is ever trimmed." else "Counted back from each note's last change, not from today, so a note wiped by accident keeps what it held whenever you notice. Trimmed to 16 MB, oldest first.",
+    Text((if (prefs.historyAll) "Everything is kept, nothing is ever trimmed." else "Counted back from each note's last change, not from today, so a note wiped by accident keeps what it held whenever you notice. Trimmed to 16 MB, oldest first.") + " This is this device's setting; each of your devices keeps history by its own.",
         style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("History takes ${Pictures.human(size)}", style = Type.body, color = p.fg, modifier = Modifier.weight(1f).testTag("history-size"))
@@ -869,7 +869,7 @@ private fun HistorySettings(state: AppState, session: Library.Session) {
     if (confirmClear) androidx.compose.ui.window.Popup(onDismissRequest = { confirmClear = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
         ModalCard({ confirmClear = false }) {
             Text("Clear all history?", style = Type.h2, color = p.fg)
-            Text("Every earlier version of every note is deleted. Your notes as they are now aren't touched.", style = Type.body, color = p.muted)
+            Text("Every earlier version of every note is deleted, here and on your other devices when they next sync. Your notes as they are now aren't touched.", style = Type.body, color = p.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill("Cancel") { confirmClear = false }
                 Pill("Clear", danger = true) { session.notes.history.clear(); size = 0; confirmClear = false }

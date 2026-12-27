@@ -50,7 +50,7 @@ private fun versionTime(at: Long): String {
  * it. Restoring keeps what the note is now as a version too, so a restore can be undone the same way.
  */
 @Composable
-fun NoteHistorySheet(repo: NoteRepository, noteId: String, onRestore: (Long) -> Unit, onClose: () -> Unit) {
+fun NoteHistorySheet(repo: NoteRepository, noteId: String, onRestore: (Long) -> Unit, onClose: () -> Unit, deviceName: (String) -> String? = { null }) {
     val p = LocalPalette.current
     val notes by repo.notes.collectAsState()
     val versions = remember(notes[noteId]?.updatedAt) { repo.history.versions(noteId) }
@@ -68,7 +68,7 @@ fun NoteHistorySheet(repo: NoteRepository, noteId: String, onRestore: (Long) -> 
                 }
                 val v = open
                 if (v == null) {
-                    Text("Earlier versions of this note, kept on this device. Restoring one keeps what's here now as a version too.",
+                    Text("Earlier versions of this note, from all your devices. Restoring one keeps what's here now as a version too.",
                         style = Type.small, color = p.muted, modifier = Modifier.padding(bottom = 8.dp))
                     if (versions.isEmpty()) Text("No earlier versions yet. One is kept every few minutes while you write, and always before a lot is removed at once.",
                         style = Type.body, color = p.muted, modifier = Modifier.padding(vertical = 12.dp))
@@ -76,7 +76,9 @@ fun NoteHistorySheet(repo: NoteRepository, noteId: String, onRestore: (Long) -> 
                         versions.forEach { ver ->
                             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.s1).clickable { open = ver }.padding(12.dp).testTag("history-version")) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(versionTime(ver.at), style = Type.label, color = p.fg, modifier = Modifier.weight(1f))
+                                    // Kept on another of your devices: say which (by its name here, nickname first).
+                                    val from = ver.device.takeIf { it.isNotEmpty() }?.let(deviceName)
+                                    Text(versionTime(ver.at) + (from?.let { " · on $it" } ?: ""), style = Type.label, color = p.fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${ver.note.plainText().split(Regex("\\s+")).count { it.isNotBlank() }} words", style = Type.small, color = p.muted)
                                 }
                                 if (ver.why.isNotEmpty()) Text(ver.why, style = Type.small, color = p.accent)

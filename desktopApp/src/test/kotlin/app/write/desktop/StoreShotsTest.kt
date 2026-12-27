@@ -119,6 +119,52 @@ class StoreShotsTest {
         onAllNodesWithContentDescription("Back")[0].performClick(); waitForIdle()
     }
 
+    /**
+     * Note history from two devices: a note's earlier versions, some kept here and some on the laptop (as a sync
+     * brings them), and one kept just before a sync replaced the note.
+     */
+    private fun ComposeUiTest.historyShot(set: String, state: AppState, title: String) {
+        val s = state.session!!
+        // The phone is Midnight Nib, the laptop Amber Quill; each shows the other's versions by name.
+        val phone = set == "phone"
+        s.devices.rename(if (phone) "Midnight Nib" else "Amber Quill")
+        val n = s.notes.active().first { it.title == title }
+        val other = "laptop-sample-id"
+        s.devices.savePeer(app.write.core.devices.Peer(id = other, name = if (phone) "Amber Quill" else "Midnight Nib", key = "k", pairedAt = 0))
+        val now = System.currentTimeMillis(); val hour = 3_600_000L
+        val me = s.devices.me.value.id
+        fun v(text: String, ago: Long, dev: String, why: String = "") =
+            app.write.core.notes.NoteVersion(now - ago, n.copy(blocks = listOf(Block.Paragraph("a", text))), why, dev)
+        s.notes.history.merge(n.id, listOf(
+            v("Tram 28 up to the castle at eight. Coffee somewhere with tiles.", 26 * hour, other),
+            v("Tram 28 up to the castle at eight, before the crowds. Coffee at a tiny place with blue tiles.", 22 * hour, me),
+            v("Tram 28 up to the castle at eight, before the crowds. Coffee at a tiny place with blue tiles. Sunset at the miradouro.", 3 * hour, other, "Before a sync replaced it"),
+            v("Tram 28, castle, coffee. Fado in Alfama?", 50 * hour, me),
+        ), n.updatedAt)
+        onAllNodesWithText(title)[0].performClick(); waitForIdle()
+        onAllNodesWithContentDescription("More")[0].performClick(); waitForIdle()
+        onAllNodesWithText("History")[0].performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("history-version").fetchSemanticsNodes().size >= 4 }
+        waitForIdle(); shot(set, "17-history")
+        onAllNodesWithContentDescription("Close").onLast().performClick(); waitForIdle()
+    }
+
+    @Test fun `history screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        runDesktopComposeUiTest(1200, 1920) {
+            val state = AppState(Files.createTempDirectory("hist-phone"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(2.625f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            historyShot("phone", state, "Lisbon, day two"); state.lock()
+        }
+        runDesktopComposeUiTest(1920, 1080) {
+            val state = AppState(Files.createTempDirectory("hist-win"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(1.25f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            historyShot("windows", state, "Lisbon, day two"); state.lock()
+        }
+    }
+
     @Test fun `pour mix screens`() {
         if (System.getenv("WRITE_STORE_SHOTS") != "1") return
         runDesktopComposeUiTest(1200, 1920) {

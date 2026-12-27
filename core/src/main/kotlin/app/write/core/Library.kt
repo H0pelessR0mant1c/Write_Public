@@ -135,6 +135,7 @@ class Library(val dir: Path, private val clock: () -> Long = System::currentTime
         val vault = VaultRepository(store, vaultKey, keys.keyringId, clock)
         /** This device's code name and its paired devices. */
         val devices = DeviceRegistry(store, platform)
+        init { notes.history.deviceId = { devices.me.value.id } }
         private val json = Json { ignoreUnknownKeys = true }
 
         /** Integrity problems found when opening, kept until the user dismisses them. */

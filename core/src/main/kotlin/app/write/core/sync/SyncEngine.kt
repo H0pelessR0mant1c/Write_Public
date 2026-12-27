@@ -8,6 +8,8 @@ import app.write.core.model.Note
 import app.write.core.model.Notebook
 import app.write.core.notes.BlobIndex
 import app.write.core.notes.NoteRepository
+import app.write.core.notes.NoteVersion
+import kotlinx.serialization.builtins.ListSerializer
 import app.write.core.vault.VaultItem
 import app.write.core.vault.VaultRepository
 import kotlinx.serialization.SerialName
@@ -15,6 +17,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+
+/**
+ * 1: notes, notebooks, the vault. 2 (1.6.9): note history too. A device that says 1 never gets history records, so an
+ * older copy of Write isn't sent what it would ignore, again on every sync.
+ */
+const val SYNC_PROTOCOL = 2
 
 @Serializable
 internal sealed interface SyncMsg {
@@ -53,7 +61,9 @@ data class SyncResult(val peerName: String, val received: Int, val sent: Int, va
  * separate "conflict" copy, so no edit is ever lost. Attachments travel only if the other side lacks them
  * (compared by SHA-256 inside the encrypted channel).
  */
-class SyncEngine(private val session: Library.Session, private val isBusy: (String) -> Boolean = { false }) {
+class SyncEngine(private val session: Library.Session, private val isBusy: (String) -> Boolean = { false }, private val protocol: Int = SYNC_PROTOCOL) {
+    /** Set once both devices say they sync note history (protocol 2). */
+    private var withHistory = false
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; classDiscriminator = "t" }
     private val notes: NoteRepository get() = session.notes
     private val vault: VaultRepository get() = session.vault
@@ -63,9 +73,10 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         val me = session.devices.me.value
         val myVault = peer.includeVault
         // 1. hello
-        val theirHello: SyncMsg.Hello = exchange(ch, initiator, SyncMsg.Hello(me, myVault))
+        val theirHello: SyncMsg.Hello = exchange(ch, initiator, SyncMsg.Hello(me, myVault, protocol))
         if (theirHello.device.id != peer.id) throw IOException("unexpected device")
         val shareVault = myVault && theirHello.vault
+        withHistory = protocol >= 2 && theirHello.protocol >= 2
         // 2. summaries
         blobs.complete(notes.notes.value.values.flatMapTo(HashSet()) { it.blobRefs() } + notes.notebooks.value.values.flatMap { it.blobRefs() })
         val mine = summary(shareVault)
@@ -99,6 +110,12 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         notes.tombstones.all().forEach { (id, at) -> t["notes/$id"] = at }
         notes.bookTombstones.all().forEach { (id, at) -> t["notebooks/$id"] = at }
         if (includeVault) vault.tombstones.all().forEach { (id, at) -> t["vault/$id"] = at }
+        if (withHistory) {
+            // Each note's history as one record, stamped with a fingerprint of its versions rather than a time:
+            // two devices' histories are merged, never replaced, so "different" is what matters, not "newer".
+            for (id in notes.history.noteIds()) historyWire(id)?.let { r["$HISTORY/$id"] = it.first }
+            notes.history.clearedAt().takeIf { it > 0 }?.let { t[CLEARED] = it }
+        }
         return SyncMsg.Summary(r, t, blobs.all().values.toSet())
     }
 
@@ -107,15 +124,19 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         val send = mine.records.filter { (k, u) ->
             val theirTomb = theirs.tombs[k]
             val theirU = theirs.records[k]
-            (theirTomb == null || theirTomb < u) && (theirU == null || u > theirU)
+            if (k.startsWith("$HISTORY/")) theirU != u && theirs.tombs["notes/${k.removePrefix("$HISTORY/")}"] == null
+            else (theirTomb == null || theirTomb < u) && (theirU == null || u > theirU)
         }.keys
-        val tombs = mine.tombs.filter { (k, at) -> theirs.records[k]?.let { at >= it } ?: false }
+        val tombs = mine.tombs.filter { (k, at) -> theirs.records[k]?.let { at >= it } ?: false } +
+            listOfNotNull(mine.tombs[CLEARED]?.takeIf { it > (theirs.tombs[CLEARED] ?: 0L) }?.let { CLEARED to it })
         val records = send.mapNotNull { k -> encode(k)?.let { WireRecord(k, mine.records.getValue(k), it) } }
         // Attachments the other side lacks, for the notes being sent.
         val needed = LinkedHashSet<String>()
         for (r in records) {
             val refs = if (r.key.startsWith("notes/")) notes.get(r.key.removePrefix("notes/"))?.blobRefs()
-                else if (r.key.startsWith("notebooks/")) notes.notebooks.value[r.key.removePrefix("notebooks/")]?.blobRefs() else null
+                else if (r.key.startsWith("notebooks/")) notes.notebooks.value[r.key.removePrefix("notebooks/")]?.blobRefs()
+                else if (r.key.startsWith("$HISTORY/")) notes.history.exportVersions(r.key.removePrefix("$HISTORY/")).flatMap { it.note.blobRefs() }
+                else null
             refs?.forEach { id -> blobs.shaOf(id)?.takeIf { it !in theirs.blobs }?.let { needed += it } }
         }
         val blobIds = needed.mapNotNull { sha -> blobs.localOf(sha)?.let { sha to it } }
@@ -125,7 +146,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             val bytes = notes.getBlob(id) ?: ByteArray(0)
             sendBlob(ch, sha, bytes); out++
         }
-        return Stats(sent = records.size + tombs.size, blobsOut = out)
+        return Stats(sent = records.count { !it.key.startsWith("$HISTORY/") } + tombs.keys.count { it != CLEARED }, blobsOut = out)
     }
 
     private fun receive(ch: SecureChannel, peer: Peer): Stats {
@@ -136,7 +157,8 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         var received = 0; var conflicts = 0; var deleted = 0
         val seen = peer.seen
         // Notebooks first, so notes can point at them.
-        val ordered = push.records.sortedBy { if (it.key.startsWith("notebooks/")) 0 else 1 }
+        // Notebooks first, so notes can point at them; history last, after the notes it belongs to.
+        val ordered = push.records.sortedBy { if (it.key.startsWith("notebooks/")) 0 else if (it.key.startsWith("$HISTORY/")) 2 else 1 }
         for (r in ordered) {
             val (col, id) = r.key.split('/', limit = 2).let { if (it.size == 2) it[0] to it[1] else return@let null } ?: continue
             if (!app.write.core.store.EncryptedStore.isValidName(id)) continue
@@ -160,6 +182,15 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
                         if (local != null && local.updatedAt >= b.updatedAt) continue
                         notes.applyBookFromSync(b); received++
                     }
+                    HISTORY -> {
+                        if (!withHistory) continue
+                        // A note deleted for good here: its history isn't wanted back.
+                        if (notes.get(id) == null && notes.tombstones.all().containsKey(id)) continue
+                        val versions = json.decodeFromString(ListSerializer(NoteVersion.serializer()), r.body)
+                            .filter { it.note.id == id }
+                            .map { v -> v.copy(note = v.note.copy(blocks = v.note.blocks.map { b -> mapBlob(b) { ref -> if (ref.startsWith("sha256:")) blobs.localOf(ref.removePrefix("sha256:")) ?: ref else ref } })) }
+                        notes.history.merge(id, versions, notes.get(id)?.updatedAt)   // not counted: notes are what "in" means
+                    }
                     "vault" -> {
                         if (!peer.includeVault) continue
                         val v = json.decodeFromString(VaultItem.serializer(), r.body)
@@ -174,7 +205,9 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
                 }
             } catch (_: Exception) { /* one malformed record never stops the rest */ }
         }
+        push.tombs[CLEARED]?.let { if (withHistory) notes.history.clearedElsewhere(it) }
         for ((k, at) in push.tombs) {
+            if (k == CLEARED) continue
             val (col, id) = k.split('/', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } ?: continue
             if (!app.write.core.store.EncryptedStore.isValidName(id)) continue
             when (col) {
@@ -194,8 +227,27 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             "notes" -> notes.get(id)?.let { n -> json.encodeToString(Note.serializer(), n.copy(blocks = n.blocks.map { b -> mapBlob(b) { local -> blobs.shaOf(local)?.let { "sha256:$it" } ?: local } })) }
             "notebooks" -> notes.notebooks.value[id]?.let { b -> json.encodeToString(Notebook.serializer(), if (b.logo.isEmpty()) b else b.copy(logo = blobs.shaOf(b.logo)?.let { "sha256:$it" } ?: b.logo)) }
             "vault" -> vault.exportForSync(id)?.let { json.encodeToString(VaultItem.serializer(), it) }
+            HISTORY -> historyWire(id)?.second
             else -> null
         }
+    }
+
+    /**
+     * A note's history as sent: its versions with pictures named by SHA-256 (as notes are), and a fingerprint of when
+     * each was kept and what it held. The fingerprint leaves out details that may differ between devices for the
+     * same version (local picture names), so two devices holding the same versions agree.
+     */
+    private fun historyWire(id: String): Pair<Long, String>? {
+        val vs = notes.history.exportVersions(id).takeIf { it.isNotEmpty() } ?: return null
+        val wire = vs.map { v -> v.copy(note = v.note.copy(blocks = v.note.blocks.map { b -> mapBlob(b) { local -> blobs.shaOf(local)?.let { "sha256:$it" } ?: local } })) }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (v in wire.sortedBy { it.at }) {
+            md.update(v.at.toString().toByteArray()); md.update(0)
+            md.update(json.encodeToString(Note.serializer(), Note(id = id, title = v.note.title, blocks = v.note.blocks, createdAt = 0, updatedAt = 0)).toByteArray()); md.update(1)
+        }
+        val d = md.digest()
+        var fp = 0L; for (i in 0 until 8) fp = (fp shl 8) or (d[i].toLong() and 0xff)
+        return fp to json.encodeToString(ListSerializer(NoteVersion.serializer()), wire)
     }
 
     private fun decodeNote(body: String): Note? {
@@ -277,5 +329,10 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         return true
     }
 
-    companion object { const val MAX_BLOB = 200L * 1024 * 1024; const val MAX_MESSAGE = 512 * 1024 * 1024 }
+    companion object {
+        const val MAX_BLOB = 200L * 1024 * 1024; const val MAX_MESSAGE = 512 * 1024 * 1024
+        private const val HISTORY = "history"
+        /** When history was last cleared, passed on so the other device clears what's older too. */
+        private const val CLEARED = "history-cleared/all"
+    }
 }

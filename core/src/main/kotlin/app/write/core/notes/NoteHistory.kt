@@ -5,9 +5,12 @@ import app.write.core.store.EncryptedStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** One earlier version of a note: when it was put aside, and the note as it was. */
+/**
+ * One earlier version of a note: when it was put aside, and the note as it was. [device] is the id of the device that
+ * kept it (1.6.9; empty for older versions), so History can say where a synced version came from.
+ */
 @Serializable
-data class NoteVersion(val at: Long, val note: Note, val why: String = "")
+data class NoteVersion(val at: Long, val note: Note, val why: String = "", val device: String = "")
 
 @Serializable
 private data class Versions(val list: List<NoteVersion> = emptyList())
@@ -26,11 +29,13 @@ data class HistoryPolicy(val days: Int = 7, val keepAll: Boolean = false, val ma
 class NoteHistory(private val store: EncryptedStore, private val clock: () -> Long) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; classDiscriminator = "t" }
     @Volatile var policy = HistoryPolicy()
+    /** This device's id, stamped on the versions it keeps. */
+    @Volatile var deviceId: () -> String = { "" }
 
-    fun versions(noteId: String): List<NoteVersion> = read(noteId).list.sortedByDescending { it.at }
+    @Synchronized fun versions(noteId: String): List<NoteVersion> = read(noteId).list.sortedByDescending { it.at }
 
     /** Called as [old] is replaced by [new]: keeps [old] if enough time has passed or a lot is being lost. */
-    fun capture(old: Note, new: Note, fromSync: Boolean = false) {
+    @Synchronized fun capture(old: Note, new: Note, fromSync: Boolean = false) {
         if (old.blocks == new.blocks && old.title == new.title) return
         if (old.plainText().isBlank() && old.blocks.isEmpty() && old.title.isBlank()) return
         val list = read(old.id).list
@@ -43,22 +48,75 @@ class NoteHistory(private val store: EncryptedStore, private val clock: () -> Lo
         }
         // The same content kept twice is pointless.
         if (list.any { it.note.blocks == old.blocks && it.note.title == old.title }) return
-        write(old.id, prune(list + NoteVersion(clock(), old, why), new.updatedAt.coerceAtLeast(old.updatedAt)))
+        write(old.id, prune(list + NoteVersion(clock(), old, why, deviceId()), new.updatedAt.coerceAtLeast(old.updatedAt)))
         trimBySize()
     }
 
     /** Puts [current] aside, then gives back the version from [at] for the note to become (so a restore can be undone). */
-    fun restore(current: Note, at: Long): Note? {
+    @Synchronized fun restore(current: Note, at: Long): Note? {
         val v = read(current.id).list.firstOrNull { it.at == at } ?: return null
         val list = read(current.id).list
         if (list.none { it.note.blocks == current.blocks && it.note.title == current.title })
-            write(current.id, list + NoteVersion(clock(), current, "Before a restore"))
+            write(current.id, list + NoteVersion(clock(), current, "Before a restore", deviceId()))
         return current.copy(title = v.note.title, blocks = v.note.blocks)
     }
 
-    fun forget(noteId: String) = store.delete(COLLECTION, noteId)
+    @Synchronized fun forget(noteId: String) = store.delete(COLLECTION, noteId)
 
-    fun clear() { store.all(COLLECTION).keys.forEach { store.delete(COLLECTION, it) } }
+    /**
+     * Deletes every version. The time is remembered and passed on when syncing (1.6.9), so your other devices clear
+     * theirs too and nothing cleared comes back from them.
+     */
+    @Synchronized fun clear() {
+        store.all(COLLECTION).keys.forEach { store.delete(COLLECTION, it) }
+        store.put(META, CLEARED, clock().coerceAtLeast(clearedAt() + 1).toString())
+    }
+
+    /** When history was last cleared on any of your devices (0: never). Versions from before then are never kept. */
+    @Synchronized fun clearedAt(): Long = store.get(META, CLEARED)?.toLongOrNull() ?: 0L
+
+    /** Another device cleared its history at [at]: versions from before then go here too. */
+    @Synchronized fun clearedElsewhere(at: Long) {
+        if (at <= clearedAt()) return
+        store.put(META, CLEARED, at.toString())
+        for (id in store.all(COLLECTION).keys) {
+            val kept = read(id).list.filter { it.at > at }
+            if (kept.isEmpty()) store.delete(COLLECTION, id) else write(id, kept)
+        }
+    }
+
+    // ---- syncing history between your devices (1.6.9) ----
+
+    /** Notes that have any history. */
+    @Synchronized fun noteIds(): Set<String> = store.all(COLLECTION).keys.toSet()
+
+    /** Every version kept for [noteId], oldest first, for sending to another of your devices. */
+    @Synchronized fun exportVersions(noteId: String): List<NoteVersion> = read(noteId).list.sortedBy { it.at }
+
+    /**
+     * Folds another device's versions of [noteId] into this one's. Nothing kept here is dropped by a merge: the result
+     * is both lists together, the same content kept once (with its earliest time, so both devices end up alike), then
+     * this device's own history settings applied, as for any version. [lastChange] is the note's last change here.
+     * Returns how many versions were new.
+     */
+    @Synchronized fun merge(noteId: String, incoming: List<NoteVersion>, lastChange: Long?): Int {
+        val cleared = clearedAt()
+        val mine = read(noteId).list
+        val all = (mine + incoming.filter { it.at > cleared })
+        val byContent = LinkedHashMap<Pair<String, List<app.write.core.model.Block>>, NoteVersion>()
+        for (v in all) {
+            val k = v.note.title to v.note.blocks
+            val have = byContent[k]
+            if (have == null || v.at < have.at || (v.at == have.at && v.why.isNotEmpty() && have.why.isEmpty())) byContent[k] = v
+        }
+        val merged = byContent.values.sortedBy { it.at }
+        val added = merged.count { v -> mine.none { it.note.title == v.note.title && it.note.blocks == v.note.blocks } }
+        if (merged.map { it.at to it.note.blocks } == mine.sortedBy { it.at }.map { it.at to it.note.blocks }) return 0
+        val kept = prune(merged, lastChange ?: merged.maxOfOrNull { it.at } ?: 0L)
+        if (kept.isEmpty()) store.delete(COLLECTION, noteId) else write(noteId, kept)
+        trimBySize()
+        return added
+    }
 
     /** Space history takes up, roughly (its records before encryption). */
     fun size(): Long = store.all(COLLECTION).values.sumOf { it.length.toLong() }
@@ -69,7 +127,7 @@ class NoteHistory(private val store: EncryptedStore, private val clock: () -> Lo
     }
 
     /** Applies the policy to every note's history (after the setting changes). */
-    fun applyPolicy(lastChange: (String) -> Long?) {
+    @Synchronized fun applyPolicy(lastChange: (String) -> Long?) {
         for (id in store.all(COLLECTION).keys) {
             val list = read(id).list
             val kept = prune(list, lastChange(id) ?: list.maxOfOrNull { it.at } ?: 0L)
@@ -114,6 +172,8 @@ class NoteHistory(private val store: EncryptedStore, private val clock: () -> Lo
 
     companion object {
         const val COLLECTION = "history"
+        private const val META = "history-meta"
+        private const val CLEARED = "cleared"
         /** A version at most every five minutes while you edit. */
         const val INTERVAL = 5 * 60_000L
         const val DAY = 24 * 60 * 60_000L
