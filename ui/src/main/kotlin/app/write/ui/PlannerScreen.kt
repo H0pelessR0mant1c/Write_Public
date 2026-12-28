@@ -267,7 +267,7 @@ private fun DayView(state: AppState, planner: Planner, bookId: String, setup: Pl
                     val nb = books[n.notebookId]
                     // An abstract (ink pour) notebook shows a strip of its own pour, not just one colour.
                     if (nb?.cover == "abstract") Canvas(Modifier.size(width = 4.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).testTag("schedule-pour")) { pourSlice(nb) }
-                    else Box(Modifier.size(width = 3.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).background(PaperStyles.readable(colour, p.s1, 3f)))
+                    else Box(Modifier.size(width = 3.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).background(p.standOut(colour, p.s1)))
                     Spacer(Modifier.width(10.dp))
                     if (r.icon.isNotEmpty()) { ReminderIcon(r.icon, p.muted, 18.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {

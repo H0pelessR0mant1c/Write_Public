@@ -29,6 +29,12 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
+    <!-- 1.7.0: to see whether Lara's app is installed (Settings offers the link only then) and check her signature. -->
+    <queries>
+        <package android:name="app.lara" />
+        <package android:name="app.lara.test" />
+    </queries>
+
     <application
         android:name=".WriteApp"
         android:label="Write"
@@ -91,6 +97,57 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
+        <!-- 1.6.10: square icons, a plain full-bleed picture rather than an adaptive icon, for launchers that put
+             adaptive icons in a circle on a white tile (MagicOS) or for anyone who prefers square. -->
+        <activity-alias android:name=".IconParchmentSquare" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_square" android:roundIcon="@mipmap/ic_launcher_square">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconMidnightSquare" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_midnight_square" android:roundIcon="@mipmap/ic_launcher_midnight_square">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconGoldSquare" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_gold_square" android:roundIcon="@mipmap/ic_launcher_gold_square">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconBurgundySquare" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_burgundy_square" android:roundIcon="@mipmap/ic_launcher_burgundy_square">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias android:name=".IconInkSquare" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_ink_square" android:roundIcon="@mipmap/ic_launcher_ink_square">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <!-- 1.6.10: the wallpaper's colours (Android 12+), whatever style Write uses. -->
+        <activity-alias android:name=".IconYou" android:targetActivity=".WriteActivity" android:exported="true" android:enabled="false"
+            android:label="Write" android:icon="@mipmap/ic_launcher_you">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
 
         <!-- Quick Settings tile: opens Write into a new note (after unlocking). -->
         <service
@@ -127,6 +184,13 @@
         </service>
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <!-- 1.7.0: the private link to Lara's app. Exported so her app can bind to it; every call checks that the
+             caller is Lara's package signed with her certificate, and that the link is on in Settings. -->
+        <service android:name=".LaraLinkService" android:exported="true">
+            <intent-filter>
+                <action android:name="app.write.LINK" />
+            </intent-filter>
+        </service>
 
         <!-- Home-screen widget: today from the planner, only while Write is unlocked. -->
         <receiver android:name=".PlannerWidget" android:exported="false" android:label="Write planner">

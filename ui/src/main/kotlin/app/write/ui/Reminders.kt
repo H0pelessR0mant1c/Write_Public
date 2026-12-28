@@ -36,33 +36,26 @@ import androidx.compose.ui.platform.testTag
 
 object Reminders {
     /** The next time a repeating reminder fires after [now], or null for one-time reminders. */
-    fun next(r: Reminder, now: Long, zone: ZoneId = ZoneId.systemDefault()): Reminder? {
-        if (r.repeat == Repeat.NONE) return null
-        var t = Instant.ofEpochMilli(r.at).atZone(zone)
-        var guard = 0
-        while (t.toInstant().toEpochMilli() <= now && guard++ < 100_000) t = step(t, r.repeat)
-        val shift = t.toInstant().toEpochMilli() - r.at
-        // The event's own time and its earlier alerts move along with it.
-        return r.copy(at = t.toInstant().toEpochMilli(), done = false, due = if (r.due > 0) r.due + shift else 0, also = r.also.map { it + shift })
-    }
+    /** The event's own time and its earlier alerts move along with it. [days]: a weekly one's chosen days (1.6.10). */
+    fun next(r: Reminder, now: Long, zone: ZoneId = ZoneId.systemDefault(), days: Set<DayOfWeek> = emptySet()): Reminder? =
+        app.write.core.notes.RepeatRule.next(r, now, zone, days)
 
-    fun step(t: ZonedDateTime, repeat: Repeat): ZonedDateTime = when (repeat) {
-        Repeat.DAILY -> t.plusDays(1)
-        Repeat.WEEKDAYS -> { var n = t.plusDays(1); while (n.dayOfWeek == DayOfWeek.SATURDAY || n.dayOfWeek == DayOfWeek.SUNDAY) n = n.plusDays(1); n }
-        Repeat.WEEKLY -> t.plusWeeks(1)
-        Repeat.MONTHLY -> t.plusMonths(1)
-        Repeat.YEARLY -> t.plusYears(1)
-        Repeat.NONE -> t
-    }
+    fun step(t: ZonedDateTime, repeat: Repeat, days: Set<DayOfWeek> = emptySet()): ZonedDateTime = app.write.core.notes.RepeatRule.step(t, repeat, days)
+
+    /** "every week", or "every Mon, Thu" with chosen days. */
+    fun repeatText(r: Reminder, days: Set<DayOfWeek>): String = if (r.repeat == Repeat.WEEKLY && days.isNotEmpty()) "every " + daysLabel(days) else label(r.repeat).lowercase()
+
+    /** "Mon, Thu" for chosen days, in week order. */
+    fun daysLabel(days: Set<DayOfWeek>): String = days.sorted().joinToString(", ") { it.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()) }
 
     /**
      * The next [count] times a repeating reminder rings, starting at [at], each moved into work [hours] (one that
      * falls in the evening rings the next working morning), without repeats.
      */
-    fun workTimes(at: Long, repeat: Repeat, hours: app.write.core.notes.WorkHours, count: Int = 21, zone: ZoneId = ZoneId.systemDefault()): List<Long> {
+    fun workTimes(at: Long, repeat: Repeat, hours: app.write.core.notes.WorkHours?, count: Int = 21, zone: ZoneId = ZoneId.systemDefault(), days: Set<DayOfWeek> = emptySet()): List<Long> {
         var t = Instant.ofEpochMilli(at).atZone(zone)
         val out = LinkedHashSet<Long>()
-        repeat(count) { out += hours.defer(t.toInstant().toEpochMilli(), zone); t = step(t, repeat) }
+        repeat(count) { val ms = t.toInstant().toEpochMilli(); out += hours?.defer(ms, zone) ?: ms; t = step(t, repeat, days) }
         return out.toList()
     }
 
@@ -187,7 +180,9 @@ fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, co
     }
     fun complete(n: app.write.core.model.Note) {
         val r = n.reminder ?: return
-        val next = if (!r.done) Reminders.next(r, maxOf(System.currentTimeMillis(), r.at)) else null
+        // A repeating one ticked off: today is remembered as done (for today's counts) before it moves on.
+        if (!r.done && r.repeat != Repeat.NONE) repo.reminderExtras.markDone(n.id, java.time.LocalDate.now())
+        val next = if (!r.done) Reminders.next(r, maxOf(System.currentTimeMillis(), r.at), days = repo.reminderExtras.daysFor(n)) else null
         repo.update(n.copy(reminder = next ?: r.copy(done = !r.done)))
         state.refreshReminders()
     }
@@ -243,7 +238,7 @@ fun RemindersScreen(state: AppState, session: app.write.core.Library.Session, co
                                 color = if (r.done) p.muted else p.fg, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 textDecoration = if (r.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
                             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                if (!r.untimed) Text(chipTime(r.dueAt) + (if (r.repeat != Repeat.NONE) " · " + Reminders.label(r.repeat).lowercase() else ""),
+                                if (!r.untimed) Text(chipTime(r.dueAt) + (if (r.repeat != Repeat.NONE) " · " + Reminders.repeatText(r, repo.reminderExtras.daysFor(n)) else ""),
                                     style = Type.small, color = if (overdue) p.danger else p.muted)
                                 if (r.kind.isNotEmpty()) Text((if (r.untimed) "" else "  ·  ") + r.kind.replaceFirstChar { it.uppercase() }, style = Type.small, color = p.muted)
                                 if (r.priority == 2) Text("  ·  High", style = Type.small, color = p.warn)

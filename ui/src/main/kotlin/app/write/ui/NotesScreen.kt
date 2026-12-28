@@ -585,6 +585,7 @@ private fun NotesList(state: AppState, session: Library.Session, list: List<Note
             LaunchedEffect(nav.searching) { if (nav.searching && compact) runCatching { searchFocus.requestFocus() } }
         }
         if (simple && filter == Filter.All && nav.query.isBlank()) SimpleBackupAsk(state)
+        if (filter == Filter.All && nav.query.isBlank()) LaraBanner(state, session)
         // Notebook chips (the concept's `.fchips`). Simple mode has no notebooks.
         if (filter != Filter.Trash && !simple) Row(Modifier.fillMaxWidth().tourTarget("notebook-chips").horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("All", filter == Filter.All) { nav.show(Filter.All) }

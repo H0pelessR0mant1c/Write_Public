@@ -385,7 +385,7 @@ fun Explain(short: String, more: String, modifier: Modifier = Modifier) {
             Text(if (open) "Less" else "More", style = Type.small.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = p.accent,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = !open }.padding(horizontal = 4.dp, vertical = 2.dp).testTag("more"))
         }
-        androidx.compose.animation.AnimatedVisibility(open) { Text(more, style = Type.small, color = p.muted, modifier = Modifier.padding(top = 4.dp)) }
+        Unfold(open) { Text(more, style = Type.small, color = p.muted, modifier = Modifier.padding(top = 4.dp)) }
     }
 }
 

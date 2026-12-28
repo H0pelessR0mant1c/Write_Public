@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -237,12 +240,25 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
                     if (moreColours) NamedColourPicker(ui.accent, ui.yourColours, onPick = { hex -> state.setUi { it.copy(accent = hex) } },
                         onCustom = { hex -> state.setUi { it.copy(accent = hex, yourColours = (listOf(hex) + it.yourColours).distinct().take(8)) } })
                     NamedColours.name(ui.accent)?.let { Text(it, style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp)) }
+                    Group(Modifier.padding(top = 10.dp)) {
+                        SettingRow("Keep colours readable", detail = if (ui.readableAccents) "Your colour and notebook colours are moved just enough to stand out on this theme."
+                            else "Shown exactly as you picked them, even where they're hard to see. Text on them stays black or white.") {
+                            Box(Modifier.testTag("readable-accents")) { Switch(ui.readableAccents) { v -> state.setUi { it.copy(readableAccents = v) } } }
+                        }
+                    }
                     SectionLabel("Colour on")
                     Segmented(ColourOn.entries.map { it to it.label }, ui.colourOn, fill = true) { c -> state.setUi { it.copy(colourOn = c) } }
                     Text(when (ui.colourOn) { ColourOn.TOUCHES -> "Small touches: the selected tab, the i in Write, bells, switches, selected text."
                         ColourOn.PILLS -> "The selected pills are tinted with your colour."; ColourOn.BOTH -> "Tinted pills and the small touches." },
                         style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
                     ColourPreview()
+                    SectionLabel("Tab pill")
+                    Box(Modifier.testTag("pill-motion")) {
+                        Segmented(listOf("ink" to "Ink drop", "slide" to "Slide"), ui.pillMotion, fill = true) { v -> state.setUi { it.copy(pillMotion = v) } }
+                    }
+                    Text(if (ui.pillMotion == "slide") "Glides to the tab you pick and settles into place with a small notch."
+                        else "Draws in like a drop of ink as it travels, and swells again at the tab you pick.",
+                        style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
                     if (p.dark) {
                         SectionLabel("Screen care")
                         Group {
@@ -256,8 +272,18 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
                             onReset = { state.setUi { it.copy(screenCorner = -1f, screenMargin = 0f) } })
                     }
                     SectionLabel("App icon")
-                    AppIconPicker(ui.appIcon) { v -> state.setUi { it.copy(appIcon = v) } }
-                    Text("Changes the next time Write starts.", style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
+                    AppIconPicker(ui.appIcon, remember { platform.dynamicPalette() }?.accent, square = ui.iconShape == "square") { v -> state.setUi { it.copy(appIcon = v) } }
+                    // The shape is the launcher's business on Android; on Windows the icon is the window's own.
+                    if (platform.name == "Android" || showIconShape) Spacer(Modifier.height(10.dp))
+                    if (platform.name == "Android" || showIconShape) Box(Modifier.testTag("icon-shape")) {
+                        Segmented(listOf("adaptive" to "Phone's shape", "square" to "Square"), ui.iconShape, fill = true) { v -> state.setUi { it.copy(iconShape = v) } }
+                    }
+                    if (platform.name == "Android" || showIconShape) Text(when {
+                        ui.iconShape == "square" && ui.appIcon == "you" -> "The wallpaper icon follows your phone's shape; the others can be square. Changes the next time Write starts."
+                        ui.iconShape == "square" -> "A square picture, edge to edge, for launchers that shrink app icons onto a white tile. Changes the next time Write starts."
+                        else -> "Your phone's launcher shapes the icon. Changes the next time Write starts."
+                    }, style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
+                    else Text("Changes the next time Write starts.", style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
                     SectionLabel("Notes list")
                     Segmented(ListDensity.entries.map { it to it.label }, ui.density, fill = true) { d -> state.setUi { it.copy(density = d) } }
                     if (!compact) {
@@ -388,7 +414,7 @@ private fun SettingsPageView(state: AppState, session: Library.Session, page: Se
     }
 }
 
-const val VERSION = "1.6.9"
+const val VERSION = "1.7.0"
 
 /**
  * Anything that would stop reminders from appearing (notifications off, alarms not allowed, battery saving), each with
@@ -624,7 +650,7 @@ private fun OpenSource() {
             }
             Icon(if (open) Icons.chevronDown else Icons.chevronRight, p.muted, 18.dp)
         }
-        androidx.compose.animation.AnimatedVisibility(open) {
+        Unfold(open) {
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for ((name, licence, use) in OpenSourceList.projects) Column {
                     Text(name, style = Type.label, color = p.fg)
@@ -658,7 +684,7 @@ internal fun NamedColourPicker(selected: String?, yours: List<String>, onPick: (
             hexColor(custom.trim().let { if (it.startsWith("#")) it else "#$it" })?.let { Box(Modifier.size(28.dp).clip(CircleShape).background(it)) }
             Pill("Use", enabled = ok) { onCustom(custom.trim().let { if (it.startsWith("#")) it else "#$it" }.uppercase()); custom = "" }
         }
-        Text("Colours are adjusted slightly when needed so they stay readable in each theme.", style = Type.small, color = p.muted)
+        Text("Colours are adjusted slightly when needed so they stay readable in each theme, unless Settings › Appearance › Keep colours readable is off.", style = Type.small, color = p.muted)
     }
 }
 
@@ -688,6 +714,9 @@ private fun ColourPreview() {
     }
 }
 
+/** Tests only: show the Android icon-shape choice in the desktop harness, to take its picture. */
+@Volatile var showIconShape = false
+
 /** The app icons: the same copperplate W on other papers. */
 private val AppIconLooks = listOf(
     Triple("parchment", "Parchment", Color(0xFFE3CF9F) to Color(0xFF24160C)),
@@ -699,15 +728,18 @@ private val AppIconLooks = listOf(
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AppIconPicker(selected: String, onPick: (String) -> Unit) {
+private fun AppIconPicker(selected: String, wallpaper: Color?, square: Boolean, onPick: (String) -> Unit) {
     val p = LocalPalette.current
+    // Android 12+: one more, in the wallpaper's colours (shown here as the launcher will draw it, roughly).
+    val looks = AppIconLooks + listOfNotNull(wallpaper?.let { Triple("you", "Wallpaper", lerp(it, Color.White, 0.78f) to lerp(it, Color.Black, 0.6f)) })
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AppIconLooks.forEach { (key, label, look) ->
+        looks.forEach { (key, label, look) ->
             val on = selected == key
             Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { onPick(key) }.padding(4.dp).testTag("icon-$key"), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(13.dp)).background(look.first).border(if (on) 3.dp else 1.dp, if (on) p.fg else p.line, RoundedCornerShape(13.dp)),
+                val shape = if (square && key != "you") RoundedCornerShape(3.dp) else RoundedCornerShape(13.dp)
+                Box(Modifier.size(52.dp).clip(shape).background(look.first).border(if (on) 3.dp else 1.dp, if (on) p.fg else p.line, shape),
                     contentAlignment = Alignment.Center) {
-                    Text("W", style = Type.wordmark.copy(fontSize = 26.sp, fontFamily = NoteFonts.family("pinyon")), color = look.second)
+                    CentredW(look.second, 26.sp)
                 }
                 Text(label, style = Type.small, color = if (on) p.fg else p.muted, modifier = Modifier.padding(top = 4.dp))
             }
@@ -876,4 +908,38 @@ private fun HistorySettings(state: AppState, session: Library.Session) {
             }
         }
     }
+}
+
+
+/**
+ * The icon's copperplate W, centred on its ink. Pinyon's W leans right and its swash reaches past the letter's own
+ * box, so centring the box put the W right of centre with its tail cut off; this measures where the ink really is
+ * (once per size and colour) and centres that, as the launcher icons are.
+ */
+@Composable
+internal fun CentredW(color: Color, fontSize: androidx.compose.ui.unit.TextUnit) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = Type.wordmark.copy(fontSize = fontSize, fontFamily = NoteFonts.family("pinyon"))
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val layout = remember(style, density) { measurer.measure("W", style) }
+    val ink = remember(layout) { inkBounds(layout, density) }
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val dx = size.width / 2f - ink.center.x; val dy = size.height / 2f - ink.center.y
+        translate(dx, dy) { drawText(layout, color) }
+    }
+}
+
+/** Where a laid-out text's ink actually is (its glyphs' pixels), drawn once into a small bitmap. */
+private fun inkBounds(layout: androidx.compose.ui.text.TextLayoutResult, density: androidx.compose.ui.unit.Density): androidx.compose.ui.geometry.Rect {
+    val pad = (layout.size.height / 2).coerceAtLeast(4)
+    val w = layout.size.width + 2 * pad; val h = layout.size.height + 2 * pad
+    val bmp = androidx.compose.ui.graphics.ImageBitmap(w, h)
+    androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(density, androidx.compose.ui.unit.LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bmp), androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat())) {
+        translate(pad.toFloat(), pad.toFloat()) { drawText(layout, Color.Black) }
+    }
+    val px = IntArray(w * h); bmp.readPixels(px)
+    var l = w; var t = h; var r = -1; var b = -1
+    for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] ushr 24) > 24) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y }
+    if (r < 0) return androidx.compose.ui.geometry.Rect(0f, 0f, layout.size.width.toFloat(), layout.size.height.toFloat())
+    return androidx.compose.ui.geometry.Rect((l - pad).toFloat(), (t - pad).toFloat(), (r + 1 - pad).toFloat(), (b + 1 - pad).toFloat())
 }

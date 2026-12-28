@@ -81,3 +81,18 @@ fun Modifier.arrive(key: Any?, how: Arrive = Arrive.RISE, distance: Dp = 18.dp):
         }
     }
 }
+
+/**
+ * Content that folds open and shut downwards, from the top edge (a list under its heading, more text under "More"):
+ * it grows down and fades in, and folds back up. Never sideways. With "reduce motion", a quick fade.
+ */
+@Composable
+fun Unfold(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val enter = if (Motion.reduced) androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.QUICK))
+        else androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(Motion.ENTER, easing = androidx.compose.animation.core.FastOutSlowInEasing), expandFrom = androidx.compose.ui.Alignment.Top) +
+            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Motion.ENTER - 60, delayMillis = 60))
+    val exit = if (Motion.reduced) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.QUICK))
+        else androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(Motion.EXIT - 60, easing = androidx.compose.animation.core.FastOutSlowInEasing), shrinkTowards = androidx.compose.ui.Alignment.Top) +
+            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(Motion.QUICK))
+    androidx.compose.animation.AnimatedVisibility(visible, modifier, enter = enter, exit = exit) { content() }
+}

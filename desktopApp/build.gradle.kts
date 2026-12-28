@@ -39,7 +39,7 @@ tasks.test {
     // without letting a quirk of its virtual desktop stop a build from being published.
     useJUnitPlatform { if (System.getenv("WRITE_INTERACTIVE") == "1") includeTags("interactive") else excludeTags("interactive") }
     maxHeapSize = "2g"
-    testLogging { events("passed", "skipped", "failed") }
+    testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 compose.desktop {
@@ -49,7 +49,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Write"
-            packageVersion = "1.6.9"
+            packageVersion = "1.7.0"
             description = "Private notes, kept on your devices."
             vendor = "Write contributors"
             licenseFile.set(rootProject.file("LICENSE"))

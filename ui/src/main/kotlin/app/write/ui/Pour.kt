@@ -224,9 +224,11 @@ object Pour {
                 // Dropped meanwhile (a "Pour again" moved on): don't keep it.
                 if (img != null && (id in kept || id == preview)) {
                     synchronized(masters) { masters[id] = img }
+                    // A plain write from this background thread: Compose's own snapshot manager picks it up on the UI
+                    // thread and the covers draw again on the next frame. (Sending apply notifications from here, as
+                    // 1.6.0 to 1.6.9 did, ran Compose's change handling on this thread while the UI thread could be
+                    // drawing: the likely cause of a rare precondition failure seen once on Windows CI, 27 Dec.)
                     ready.intValue++
-                    // Written from a background thread: tell Compose now, so the cover draws again straight away.
-                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
                 }
             } catch (_: Exception) { } finally { pending.remove(id) }
         }
@@ -346,5 +348,5 @@ object CoverLogos {
 @androidx.compose.runtime.Composable
 fun bookAccent(b: Notebook?): Color {
     val p = LocalPalette.current
-    return if (b == null) p.line else PaperStyles.readable(Pour.accentOf(b), p.bg, 3f)
+    return if (b == null) p.line else p.standOut(Pour.accentOf(b))
 }

@@ -18,6 +18,8 @@ java {
 
 dependencies {
     implementation(libs.bouncycastle)
+    // The tools Write offers an assistant app (MIT, shared with it).
+    api(project(":link"))
     api(libs.serialization.json)
     api(libs.coroutines.core)
 

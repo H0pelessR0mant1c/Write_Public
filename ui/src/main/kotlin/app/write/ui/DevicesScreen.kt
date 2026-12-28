@@ -175,6 +175,7 @@ fun DevicesScreen(state: AppState, session: Library.Session, compact: Boolean, o
                 if (Tab.DEVICES !in bar && bar.size >= 4) Text(if (compact) "The bottom bar is full (four tabs). Take one out in Settings › Appearance › Bottom bar to make room."
                     else "This follows the phone's bottom bar, which is full (four tabs). Take one out in Settings › Appearance › Bottom bar to make room.",
                     style = Type.small, color = p.muted, modifier = Modifier.padding(top = 6.dp))
+                LaraSettings(state, session)
             }
         }
         if (scanning) Box(Modifier.fillMaxSize().background(Color.Black)) {

@@ -19,10 +19,11 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
- * 1: notes, notebooks, the vault. 2 (1.6.9): note history too. A device that says 1 never gets history records, so an
- * older copy of Write isn't sent what it would ignore, again on every sync.
+ * 1: notes, notebooks, the vault. 2 (1.6.9): note history too. 3 (1.6.10): reminders' chosen days and ticked days
+ * ([app.write.core.notes.ReminderExtras]). A device is never sent records its version would ignore, so an older
+ * copy of Write isn't sent them again on every sync.
  */
-const val SYNC_PROTOCOL = 2
+const val SYNC_PROTOCOL = 3
 
 @Serializable
 internal sealed interface SyncMsg {
@@ -64,6 +65,8 @@ data class SyncResult(val peerName: String, val received: Int, val sent: Int, va
 class SyncEngine(private val session: Library.Session, private val isBusy: (String) -> Boolean = { false }, private val protocol: Int = SYNC_PROTOCOL) {
     /** Set once both devices say they sync note history (protocol 2). */
     private var withHistory = false
+    /** Set once both devices say they sync reminders' extra days (protocol 3). */
+    private var withExtras = false
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; classDiscriminator = "t" }
     private val notes: NoteRepository get() = session.notes
     private val vault: VaultRepository get() = session.vault
@@ -77,6 +80,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         if (theirHello.device.id != peer.id) throw IOException("unexpected device")
         val shareVault = myVault && theirHello.vault
         withHistory = protocol >= 2 && theirHello.protocol >= 2
+        withExtras = protocol >= 3 && theirHello.protocol >= 3
         // 2. summaries
         blobs.complete(notes.notes.value.values.flatMapTo(HashSet()) { it.blobRefs() } + notes.notebooks.value.values.flatMap { it.blobRefs() })
         val mine = summary(shareVault)
@@ -116,6 +120,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             for (id in notes.history.noteIds()) historyWire(id)?.let { r["$HISTORY/$id"] = it.first }
             notes.history.clearedAt().takeIf { it > 0 }?.let { t[CLEARED] = it }
         }
+        if (withExtras) notes.reminderExtras.all().forEach { (id, e) -> r["$EXTRAS/$id"] = e.updatedAt }
         return SyncMsg.Summary(r, t, blobs.all().values.toSet())
     }
 
@@ -125,6 +130,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             val theirTomb = theirs.tombs[k]
             val theirU = theirs.records[k]
             if (k.startsWith("$HISTORY/")) theirU != u && theirs.tombs["notes/${k.removePrefix("$HISTORY/")}"] == null
+            else if (k.startsWith("$EXTRAS/")) (theirU == null || u > theirU) && theirs.tombs["notes/${k.removePrefix("$EXTRAS/")}"] == null
             else (theirTomb == null || theirTomb < u) && (theirU == null || u > theirU)
         }.keys
         val tombs = mine.tombs.filter { (k, at) -> theirs.records[k]?.let { at >= it } ?: false } +
@@ -146,7 +152,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             val bytes = notes.getBlob(id) ?: ByteArray(0)
             sendBlob(ch, sha, bytes); out++
         }
-        return Stats(sent = records.count { !it.key.startsWith("$HISTORY/") } + tombs.keys.count { it != CLEARED }, blobsOut = out)
+        return Stats(sent = records.count { !it.key.startsWith("$HISTORY/") && !it.key.startsWith("$EXTRAS/") } + tombs.keys.count { it != CLEARED }, blobsOut = out)
     }
 
     private fun receive(ch: SecureChannel, peer: Peer): Stats {
@@ -158,7 +164,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
         val seen = peer.seen
         // Notebooks first, so notes can point at them.
         // Notebooks first, so notes can point at them; history last, after the notes it belongs to.
-        val ordered = push.records.sortedBy { if (it.key.startsWith("notebooks/")) 0 else if (it.key.startsWith("$HISTORY/")) 2 else 1 }
+        val ordered = push.records.sortedBy { if (it.key.startsWith("notebooks/")) 0 else if (it.key.startsWith("$HISTORY/") || it.key.startsWith("$EXTRAS/")) 2 else 1 }
         for (r in ordered) {
             val (col, id) = r.key.split('/', limit = 2).let { if (it.size == 2) it[0] to it[1] else return@let null } ?: continue
             if (!app.write.core.store.EncryptedStore.isValidName(id)) continue
@@ -190,6 +196,11 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
                             .filter { it.note.id == id }
                             .map { v -> v.copy(note = v.note.copy(blocks = v.note.blocks.map { b -> mapBlob(b) { ref -> if (ref.startsWith("sha256:")) blobs.localOf(ref.removePrefix("sha256:")) ?: ref else ref } })) }
                         notes.history.merge(id, versions, notes.get(id)?.updatedAt)   // not counted: notes are what "in" means
+                    }
+                    EXTRAS -> {
+                        if (!withExtras) continue
+                        if (notes.get(id) == null && notes.tombstones.all().containsKey(id)) continue
+                        notes.reminderExtras.applyFromSync(id, json.decodeFromString(app.write.core.notes.ReminderExtra.serializer(), r.body))
                     }
                     "vault" -> {
                         if (!peer.includeVault) continue
@@ -228,6 +239,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
             "notebooks" -> notes.notebooks.value[id]?.let { b -> json.encodeToString(Notebook.serializer(), if (b.logo.isEmpty()) b else b.copy(logo = blobs.shaOf(b.logo)?.let { "sha256:$it" } ?: b.logo)) }
             "vault" -> vault.exportForSync(id)?.let { json.encodeToString(VaultItem.serializer(), it) }
             HISTORY -> historyWire(id)?.second
+            EXTRAS -> notes.reminderExtras.get(id)?.let { json.encodeToString(app.write.core.notes.ReminderExtra.serializer(), it) }
             else -> null
         }
     }
@@ -332,6 +344,7 @@ class SyncEngine(private val session: Library.Session, private val isBusy: (Stri
     companion object {
         const val MAX_BLOB = 200L * 1024 * 1024; const val MAX_MESSAGE = 512 * 1024 * 1024
         private const val HISTORY = "history"
+        private const val EXTRAS = "reminder-extras"
         /** When history was last cleared, passed on so the other device clears what's older too. */
         private const val CLEARED = "history-cleared/all"
     }

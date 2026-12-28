@@ -35,9 +35,14 @@ data class Palette(
     val pillTint: Boolean = false,
     /** OLED care: no large bright areas, static parts drift slowly and dim when idle. */
     val oled: Boolean = false,
+    /** Accents and notebook colours adjusted to stand out ([UiPrefs.readableAccents]); off: exactly as picked. */
+    val readableAccents: Boolean = true,
 ) {
-    /** The chosen colour as text on the selected (white) pill: darkened just enough to read on it. */
-    val accentOnPill: Color get() = if (pillTint || !touches) onPill else PaperStyles.readable(lerp(accent, onPill, 0.35f), pill, PaperStyles.MIN_CONTRAST)
+    /** The chosen colour as text on the selected (white) pill: darkened just enough to read on it (or as picked). */
+    val accentOnPill: Color get() = if (pillTint || !touches) onPill else if (!readableAccents) accent else PaperStyles.readable(lerp(accent, onPill, 0.35f), pill, PaperStyles.MIN_CONTRAST)
+
+    /** [c] as shown on [on]: moved just enough to stand out, unless accents are kept exactly as picked. */
+    fun standOut(c: Color, on: Color = bg, min: Float = 3f): Color = if (readableAccents) PaperStyles.readable(c, on, min) else c
 }
 
 /** "Colour on" choices in Settings › Appearance. */
@@ -107,8 +112,8 @@ fun hexColor(s: String?): Color? = s?.removePrefix("#")?.takeIf { it.length == 6
 fun Color.hex(): String = "#%06X".format(((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt())
 
 /** Builds the palette for a theme, style and accent. [dynamic] is the wallpaper palette on Android 12+, if any. */
-fun palette(theme: ThemeName, style: UiStyle, accent: String, dark: Boolean, dynamic: Palette?, colourOn: ColourOn = ColourOn.TOUCHES, oled: Boolean = false): Palette =
-    withColourOn(basePalette(theme, style, accent, dark, dynamic), colourOn, oled && theme != ThemeName.PAPER && (theme != ThemeName.SYSTEM || dark))
+fun palette(theme: ThemeName, style: UiStyle, accent: String, dark: Boolean, dynamic: Palette?, colourOn: ColourOn = ColourOn.TOUCHES, oled: Boolean = false, readable: Boolean = true): Palette =
+    withColourOn(basePalette(theme, style, accent, dark, dynamic, readable), colourOn, oled && theme != ThemeName.PAPER && (theme != ThemeName.SYSTEM || dark))
 
 /**
  * Applies "Colour on" and OLED care. Pills: the selected pill is a soft tint of the colour with its label in a shade
@@ -117,14 +122,16 @@ fun palette(theme: ThemeName, style: UiStyle, accent: String, dark: Boolean, dyn
 private fun withColourOn(b: Palette, on: ColourOn, oled: Boolean): Palette {
     var p = b.copy(touches = on != ColourOn.PILLS, oled = oled)
     if (on != ColourOn.TOUCHES && !b.material) {
-        val tint = if (b.dark) lerp(b.s2, b.accent, 0.62f) else lerp(Color.White, b.accent, 0.30f)
-        val label = PaperStyles.readable(if (b.dark) lerp(b.accent, Color.Black, 0.82f) else lerp(b.accent, Color.Black, 0.55f), tint, PaperStyles.MIN_CONTRAST)
+        // Readability off: the pill is the colour itself, exactly as picked, with black or white text on it.
+        val tint = if (!b.readableAccents) b.accent else if (b.dark) lerp(b.s2, b.accent, 0.62f) else lerp(Color.White, b.accent, 0.30f)
+        val label = if (!b.readableAccents) b.onAccent
+            else PaperStyles.readable(if (b.dark) lerp(b.accent, Color.Black, 0.82f) else lerp(b.accent, Color.Black, 0.55f), tint, PaperStyles.MIN_CONTRAST)
         p = p.copy(pill = tint, onPill = label, pillTint = true)
     } else if (oled && b.dark && !b.material) p = p.copy(pill = Color(0xFFDCDCDC))
     return p
 }
 
-private fun basePalette(theme: ThemeName, style: UiStyle, accent: String, dark: Boolean, dynamic: Palette?): Palette {
+private fun basePalette(theme: ThemeName, style: UiStyle, accent: String, dark: Boolean, dynamic: Palette?, readable: Boolean = true): Palette {
     val base = when (theme) {
         ThemeName.DIM -> DimBase
         ThemeName.PAPER -> PaperBase
@@ -132,9 +139,10 @@ private fun basePalette(theme: ThemeName, style: UiStyle, accent: String, dark: 
         else -> BlackBase
     }
     val acc = Accents.firstOrNull { it.first == accent }?.second?.let { if (base.dark) it.first else it.second }
-        ?: hexColor(accent)?.let { c -> if (base.dark && c.luminance() < 0.25f) lerp(c, Color.White, 0.45f) else if (!base.dark && c.luminance() > 0.5f) lerp(c, Color.Black, 0.45f) else c }
+        ?: hexColor(accent)?.let { c -> if (!readable) c else if (base.dark && c.luminance() < 0.25f) lerp(c, Color.White, 0.45f) else if (!base.dark && c.luminance() > 0.5f) lerp(c, Color.Black, 0.45f) else c }
         ?: base.accent
-    val accReadable = PaperStyles.readable(acc, base.bg, 3f)
+    // Off: exactly as picked (a named colour keeps its own shade for the theme, a custom one is used as it is).
+    val accReadable = if (readable) PaperStyles.readable(acc, base.bg, 3f) else acc
     if (style == UiStyle.MATERIAL && accent == "wallpaper" && dynamic != null) {
         // Wallpaper colours, but keep the chosen brightness (black / dim / paper).
         return base.copy(accent = dynamic.accent, onAccent = dynamic.onAccent, s1 = lerp(base.s1, dynamic.accent, 0.10f),
@@ -142,8 +150,8 @@ private fun basePalette(theme: ThemeName, style: UiStyle, accent: String, dark: 
     }
     val onAcc = if (accReadable.luminance() > 0.45f) Color(0xFF08090C) else Color.White
     return if (style == UiStyle.MATERIAL) base.copy(accent = accReadable, onAccent = onAcc,
-        s1 = lerp(base.s1, accReadable, if (base.dark) 0.10f else 0.08f), s2 = lerp(base.s2, accReadable, if (base.dark) 0.15f else 0.12f), material = true)
-    else base.copy(accent = accReadable, onAccent = onAcc)
+        s1 = lerp(base.s1, accReadable, if (base.dark) 0.10f else 0.08f), s2 = lerp(base.s2, accReadable, if (base.dark) 0.15f else 0.12f), material = true, readableAccents = readable)
+    else base.copy(accent = accReadable, onAccent = onAcc, readableAccents = readable)
 }
 
 /** Font families. The real faces are installed by the platform at start-up (from the bundled files); until then system fonts stand in. */
@@ -239,10 +247,10 @@ object Type {
 fun WriteTheme(prefs: UiPrefs, dynamic: Palette? = null, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val (theme, style) = prefs.effective()
-    val pal = palette(theme, style, prefs.accent, dark, dynamic, prefs.colourOn, prefs.oledCare)
+    val pal = palette(theme, style, prefs.accent, dark, dynamic, prefs.colourOn, prefs.oledCare, prefs.readableAccents)
     // Selected text and the text handles in the chosen colour (one of the small touches).
     val sel = androidx.compose.foundation.text.selection.TextSelectionColors(handleColor = pal.accent, backgroundColor = pal.accent.copy(alpha = 0.32f))
-    CompositionLocalProvider(LocalPalette provides pal, androidx.compose.foundation.text.selection.LocalTextSelectionColors provides sel, content = content)
+    CompositionLocalProvider(LocalPalette provides pal, androidx.compose.foundation.text.selection.LocalTextSelectionColors provides sel, LocalPillMotion provides prefs.pillMotion, content = content)
 }
 
 /** Old one-argument form, used by screens outside the main window. */

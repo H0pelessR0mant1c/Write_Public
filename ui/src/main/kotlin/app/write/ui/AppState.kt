@@ -43,12 +43,27 @@ data class UiPrefs(
     val yourColours: List<String> = emptyList(),
     /** OLED care in the dark themes: off-white pills, drifting and dimming static parts. On by default. */
     val oledCare: Boolean = true,
+    /**
+     * 1.6.10: accents and notebook colours moved just enough to stand out on each theme (on by default). Off: shown
+     * exactly as picked, even where they're hard to see (a tester: "I don't care about readability when I want accent
+     * colours"). Text drawn on the accent still picks black or white, so labels stay legible either way.
+     */
+    val readableAccents: Boolean = true,
+    /** 1.6.10: how the highlight pill moves, "ink" (draws in and swells) or "slide" (glides, settles with a notch). */
+    val pillMotion: String = "ink",
+    /**
+     * 1.7.0: whether Lara's app may add to Write (off until turned on in Settings). Kept here, outside the library,
+     * because Write must be able to refuse her while it's locked too; it holds no secret.
+     */
+    val laraAllowed: Boolean = false,
     /** Wide screens: the sidebar "open", folded to "icons", or "hidden" (button at its top, Ctrl+\). */
     val sidebar: String = "open",
     /** Where the notes list goes: its own "column", "sidebar" (under each notebook), or "auto" (sidebar when narrow). */
     val notesList: String = "column",
     /** The app icon ("parchment", "midnight", "gold", "burgundy", "ink"); changes the next time Write starts. */
     val appIcon: String = "parchment",
+    /** 1.6.10: "adaptive" (the launcher shapes it) or "square" (a plain full-bleed picture). */
+    val iconShape: String = "adaptive",
     /** Screen edges: the screen's corner radius in dp (-1: what the phone reports) and an extra side margin in dp. */
     val screenCorner: Float = -1f,
     val screenMargin: Float = 0f,
@@ -208,6 +223,14 @@ class AppState(
 
     var session by mutableStateOf<Library.Session?>(null)
         private set
+
+    /** 1.7.0: the link to Lara (Android sets it; null elsewhere), and a tick each time something of hers changes. */
+    @Volatile var lara: app.write.core.link.LaraInbox? = null
+    var laraTick by mutableIntStateOf(0)
+
+    /** Lara added or took back something while Write was open: lists and alarms catch up. */
+    fun laraChanged() { refreshReminders(); laraTick++ }
+
     var uiPrefs by mutableStateOf(loadUi())
         private set
     var securePrefs by mutableStateOf(SecurePrefs())
@@ -245,6 +268,8 @@ class AppState(
         s.vault.purgeExpired()
         vaultOpenUntil = 0
         touch()
+        // What Lara added while Write was locked goes in now, before the reminders are set from the library.
+        lara?.let { l -> runCatching { if (l.fileQueued(s) > 0) laraTick++ } }
         refreshReminders()
         applyCaptureProtection()
         startSync()
@@ -332,7 +357,7 @@ class AppState(
         for (n in s.notes.active()) {
             val r = n.reminder ?: continue
             if (r.done || r.at > now) continue
-            val next = Reminders.next(r, now)
+            val next = Reminders.next(r, now, days = s.notes.reminderExtras.daysFor(n))
             try { s.notes.update(n.copy(reminder = next ?: r.copy(done = true))) } catch (_: Exception) { }
         }
         // The first time there's a reminder to show, ask for permission to notify (Android 13+ asks once; elsewhere it's a no-op).
@@ -350,8 +375,12 @@ class AppState(
             fun at(t: Long) = if (wait) securePrefs.workHours.defer(t) else t
             // A repeating work reminder: its next few weeks, each moved into work hours, set one by one (renewed every
             // time Write refreshes its reminders), since the system's own repeat can't skip evenings and weekends.
-            val main = if (wait && r.repeat != app.write.core.model.Repeat.NONE)
-                Reminders.workTimes(r.at, r.repeat, securePrefs.workHours).mapIndexed { i, t -> ScheduledReminder(n.id, t, title, app.write.core.model.Repeat.NONE, key = if (i == 0) n.id else "${n.id}#w$i") }
+            // Weekly on chosen days (1.6.10): each of the next eight weeks' times set one by one too, since the
+            // system's own repeat knows only "every week".
+            val days = s.notes.reminderExtras.daysFor(n)
+            val main = if ((wait && r.repeat != app.write.core.model.Repeat.NONE) || days.isNotEmpty())
+                Reminders.workTimes(r.at, r.repeat, if (wait) securePrefs.workHours else null, count = if (days.isNotEmpty()) days.size * 8 else 21, days = days)
+                    .mapIndexed { i, t -> ScheduledReminder(n.id, t, title, app.write.core.model.Repeat.NONE, key = if (i == 0) n.id else "${n.id}#w$i") }
             else listOf(ScheduledReminder(n.id, at(r.at), title, r.repeat))
             main + r.also.filter { it > now }.mapIndexed { i, t -> ScheduledReminder(n.id, at(t), title, app.write.core.model.Repeat.NONE, key = "${n.id}#$i") }
         })
@@ -385,6 +414,8 @@ class AppState(
         noteWindows.clear(); jotWindow = null; focusMode = false
         platform?.updateWidget(null)
         stopSync()
+        // For Lara while locked: today's numbers, and whether reminder titles may show on the lock screen.
+        lara?.let { l -> runCatching { l.keepCountsAtLock(s, securePrefs.reminderTitles) } }
         session = null
         vaultOpenUntil = 0
         onLock.forEach { it() }

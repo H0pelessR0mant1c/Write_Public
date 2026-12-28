@@ -5,11 +5,11 @@ between your own devices with no cloud server in between.
 
 <a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
-## Download 1.6.9
+## Download 1.7.0
 
-- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.6.9) (`arm64-v8a` for
+- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.7.0) (`arm64-v8a` for
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
-- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.6.9),
+- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.7.0),
   built by this repository's GitHub Actions.
 - **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
   same files, checked against Hugging Face's checksums before they're attached.
@@ -49,6 +49,8 @@ welcome here.
 
 <img src="docs/slides/09b-details-1.6.7.png" alt="New, and small. Text on its rules: On ruled paper every line of text sits on a rule, as if written there, in notes, books and shared pages. An open book: Pages meet at the fold and darken into it; covers swing round the spine as stiff boards. Your pour, everywhere: An ink-pour notebook marks its notes with the most involved part of its own pour. Sharper reading: Newer on-device text models read half of handwritten words, up from under a third, and screens with glare far better. Backups you can find: One tap keeps a weekly encrypted backup in Documents › Write backups; no account. Notebooks that fold: Drag the notes list narrow and it folds under its notebooks, which open like drop-downs. Back goes where you want: In a book on a phone, one tap makes back go to the list instead. A tour that points true: The first-run tour lands on what it explains, on tall and wide phones alike." width="100%">
 
+<img src="docs/slides/09c-details-1.7.0.png" alt="New, and small. Your colours, as picked: Turn off Keep colours readable and accents, notebook colours and tinted pills use the colour exactly as you chose it. Square icons: A full-bleed square icon for launchers that shrink app icons onto a white tile. A wallpaper icon: On Android 12 and later, an icon in your wallpaper&#x27;s colours, whatever style Write uses. A centred W: The icon picker centres the copperplate W on its ink, swash and all. A pill that slides: Choose Slide and the tab pill glides to its tab and settles with a small notch. Sections that unfold: Fold-out sections open downward from their heading, never in from the side." width="100%">
+
 <img src="docs/slides/10-beta.png" alt="Beta Write is still in beta. Keep a backup of your library; feedback is welcome. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
 <img src="docs/slides/11a-simple.png" alt="A kayak, not a yacht. Simple mode is for writing things down without tuning anything: notes and to-dos. Write asks which way you&#x27;d like it the first time; nothing is picked for you. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
@@ -63,7 +65,13 @@ welcome here.
 
 <img src="docs/slides/14-history.png" alt="Every version, on every device. Earlier versions of each note sync with it, so a version kept on your laptop can be brought back on your phone. Nothing is dropped when two devices meet. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
-**Status: 1.6.9, beta.**
+**Status: 1.7.0, beta.**
+
+1.7.0: **Keep colours readable is optional** (off: colours exactly as picked). **Square and wallpaper app icons**,
+and a centred W in the picker. **Tab pill: Ink drop or Slide.** Fold-out sections open downward. **The link to
+Lara**, a private assistant app on the same phone: off by default, she can only add notes, to-dos and reminders
+(they wait in From Lara to keep or undo), take back what she added until you change it, and hear how things stand.
+Reminders can ring on chosen days underneath (set by Lara for now).
 
 1.6.9: **Note history on every device.** Earlier versions sync with each note, both devices' versions kept when they
 meet and nothing dropped, pictures included; History says which device kept each one. Clearing history, or deleting a

@@ -13,7 +13,13 @@ import android.content.pm.PackageManager
  * the app, at most once per start. If anything fails, or the chosen entry doesn't exist, the standard icon is put back.
  */
 object AppIcons {
-    val all = listOf("parchment" to ".MainActivity", "midnight" to ".IconMidnight", "gold" to ".IconGold", "burgundy" to ".IconBurgundy", "ink" to ".IconInk")
+    val all = listOf("parchment" to ".MainActivity", "midnight" to ".IconMidnight", "gold" to ".IconGold", "burgundy" to ".IconBurgundy", "ink" to ".IconInk", "you" to ".IconYou",
+        // 1.6.10: square, full-bleed pictures of the same icons (the wallpaper one needs the adaptive icon).
+        "parchment-square" to ".IconParchmentSquare", "midnight-square" to ".IconMidnightSquare", "gold-square" to ".IconGoldSquare",
+        "burgundy-square" to ".IconBurgundySquare", "ink-square" to ".IconInkSquare")
+
+    /** The launcher entry for an icon in a shape ("adaptive" or "square"). */
+    fun key(icon: String, shape: String) = if (shape == "square" && icon != "you") "$icon-square" else icon
     @Volatile private var done = false
 
     fun apply(ctx: Context, chosen: String) {

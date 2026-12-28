@@ -686,6 +686,176 @@ class UiTest {
         state.lock()
     }
 
+    @Test fun `colours can be kept exactly as picked, readability off`() {
+        // The palette: a navy accent on black is lightened to stand out, unless that's turned off.
+        val navy = hexColor("#1B2A4A")!!
+        val on = palette(ThemeName.BLACK, UiStyle.FLAT, "#1B2A4A", true, null)
+        val off = palette(ThemeName.BLACK, UiStyle.FLAT, "#1B2A4A", true, null, readable = false)
+        assertTrue(on.accent != navy && PaperStyles.contrast(on.accent, on.bg) >= 3f)
+        assertEquals(navy, off.accent)
+        assertEquals(navy, off.standOut(navy))
+        assertTrue(off.onAccent == androidx.compose.ui.graphics.Color.White, "text on the accent still picks white on navy")
+        // Oxblood with tinted pills: off, the pill is oxblood itself with white text.
+        val ox = hexColor("#5E1914")!!
+        val pills = palette(ThemeName.BLACK, UiStyle.FLAT, "#5E1914", true, null, ColourOn.BOTH, readable = false)
+        assertEquals(ox, pills.pill); assertEquals(androidx.compose.ui.graphics.Color.White, pills.onPill)
+        for ((theme, w) in listOf(ThemeName.BLACK to 400, ThemeName.PAPER to 1280)) runDesktopComposeUiTest(w, 860) {
+            val d = java.nio.file.Files.createTempDirectory("exact")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            // Oxblood on black (the tester's colour) with tinted pills; ivory on paper.
+            state.setUi { it.copy(accent = if (theme == ThemeName.BLACK) "#5E1914" else "#F2EAD8", colourOn = ColourOn.BOTH) }
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            val book = s.notes.createNotebook("Night shift", if (theme == ThemeName.BLACK) "#141414" else "#F2EAD8")
+            s.notes.create("Rota", listOf(Block.Paragraph("a", "Mon, Wed, Fri.")), book.id)
+            state.attach(s)
+            waitForText("Rota")
+            val t = if (theme == ThemeName.BLACK) "phone-black" else "wide-paper"
+            onAllNodesWithText("Settings")[0].performClick(); waitForIdle()
+            onNodeWithTag("settings-appearance").performClick(); waitForIdle()
+            onNodeWithTag("readable-accents").performScrollTo()
+            shot("85a-readable-on-$t")
+            onNodeWithTag("readable-accents").performClick()
+            waitUntil(timeoutMillis = 5_000) { !state.uiPrefs.readableAccents }
+            waitForText("Shown exactly as you picked them")
+            shot("85b-readable-off-$t")
+            if (w < 600) onAllNodesWithTag("tab-notes")[0].performClick() else onAllNodesWithText("All notes")[0].performClick()
+            waitForIdle(); waitForText("Rota")
+            shot("85c-readable-off-list-$t")
+            state.lock()
+        }
+    }
+
+    @Test fun `app icons have the W centred on its ink, and a square shape`() {
+        showIconShape = true
+        try {
+            for (theme in listOf(ThemeName.BLACK, ThemeName.PAPER)) runDesktopComposeUiTest(400, 860) {
+                val d = java.nio.file.Files.createTempDirectory("icons")
+                val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+                state.setTheme(theme)
+                state.setUi { it.copy(appIcon = "burgundy") }
+                setContent { App(state, DesktopPlatform()) }
+                state.attach(state.library.create(pass.toCharArray(), Argon2Params.FLOOR))
+                waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("tab-settings").fetchSemanticsNodes().isNotEmpty() }
+                onAllNodesWithTag("tab-settings")[0].performClick(); waitForIdle()
+                onNodeWithTag("settings-appearance").performClick(); waitForIdle()
+                onNodeWithTag("icon-shape").performScrollTo()
+                val t = if (theme == ThemeName.BLACK) "black" else "paper"
+                shot("86a-icons-$t")
+                onNodeWithText("Square").performClick()
+                waitUntil(timeoutMillis = 5_000) { state.uiPrefs.iconShape == "square" }
+                waitForText("edge to edge")
+                shot("86b-icons-square-$t")
+                state.lock()
+            }
+        } finally { showIconShape = false }
+    }
+
+    @Test fun `the tab pill can slide into place instead of drawing in like ink`() {
+        for (mode in listOf("ink", "slide")) runDesktopComposeUiTest(400, 860) {
+            val d = java.nio.file.Files.createTempDirectory("pill")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setUi { it.copy(pillMotion = mode) }
+            setContent { App(state, DesktopPlatform()) }
+            state.attach(state.library.create(pass.toCharArray(), Argon2Params.FLOOR))
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("tab-vault").fetchSemanticsNodes().isNotEmpty() }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onAllNodesWithTag("tab-vault")[0].performClick()
+            val out = java.nio.file.Paths.get(System.getProperty("user.dir"), "build", "shots").also { java.nio.file.Files.createDirectories(it) }
+            for (i in 0 until 8) {
+                mainClock.advanceTimeBy(40)
+                val img = onAllNodes(androidx.compose.ui.test.isRoot())[0].captureToImage()
+                java.nio.file.Files.write(out.resolve("87-pill-$mode-$i.png"), org.jetbrains.skia.Image.makeFromBitmap(img.asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+            }
+            mainClock.advanceTimeBy(1000); mainClock.autoAdvance = true; waitForIdle()
+            state.lock()
+        }
+    }
+
+    @Test fun `what Lara adds waits in From Lara, to keep or undo`() {
+        showLaraSettings = true
+        try {
+            for ((theme, w, h) in listOf(Triple(ThemeName.BLACK, 400, 860), Triple(ThemeName.PAPER, 1280, 820))) runDesktopComposeUiTest(w, h) {
+                val d = java.nio.file.Files.createTempDirectory("lara")
+                val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+                state.setTheme(theme)
+                val mem = object : app.write.core.link.LinkStore { var t: String? = null; override fun read() = t; override fun write(text: String) { t = text } }
+                state.lara = app.write.core.link.LaraInbox(mem)
+                setContent { App(state, DesktopPlatform()) }
+                val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+                s.notes.create("Groceries", listOf(Block.Paragraph("a", "Bread, eggs.")))
+                state.attach(s)
+                fun ask(tool: String, json: String) = state.lara!!.handle("""{"tool":"$tool","args":$json}""", s)
+                val day = java.time.LocalDate.now().plusDays(2)
+                ask(app.write.link.WriteLink.Tools.ADD_NOTE, """{"request_id":"n1","title":"Boiler model","text":"Vaillant 832, serviced in March."}""")
+                ask(app.write.link.WriteLink.Tools.ADD_TODO, """{"request_id":"t1","text":"Oat milk and bin bags"}""")
+                ask(app.write.link.WriteLink.Tools.ADD_REMINDER, """{"request_id":"r1","title":"Call the plumber","at":"${day}T15:00"}""")
+                val meds = app.write.link.WriteLink.parseAnswer(ask(app.write.link.WriteLink.Tools.ADD_REMINDER, """{"request_id":"r2","title":"Gym","at":"${day}T07:30","repeat":{"every":"week","days":["MON","THU"]}}"""))
+                state.lara!!.keep(meds.id!!)
+                state.laraChanged()
+                waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("lara-banner").fetchSemanticsNodes().isNotEmpty() }
+                val t = if (theme == ThemeName.BLACK) "phone-black" else "wide-paper"
+                shot("88a-lara-banner-$t")
+                onNodeWithTag("lara-banner").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("lara-inbox").fetchSemanticsNodes().isNotEmpty() }
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("lara-item", useUnmergedTree = true).fetchSemanticsNodes().size == 4 }
+                shot("88b-lara-inbox-$t")
+                // Keep the note, undo the to-do: the to-do comes off today's page, the note stays.
+                onAllNodesWithTag("lara-undo", useUnmergedTree = true)[2].performClick(); waitForIdle()
+                onAllNodesWithTag("lara-keep", useUnmergedTree = true).onLast().performClick(); waitForIdle()
+                shot("88c-lara-inbox-after-$t")
+                assertTrue(s.notes.active().none { n -> n.blocks.any { it is Block.Check && it.text == "Oat milk and bin bags" } }, "the undone to-do is off its page")
+                assertTrue(s.notes.active().any { it.title == "Boiler model" })
+                onAllNodesWithContentDescription("Close").onLast().performClick(); waitForIdle()
+                // The repeating reminder shows its days.
+                onAllNodesWithTag("tab-reminders")[0].performClick(); waitForIdle()
+                onAllNodesWithText("Upcoming")[0].performClick(); waitForIdle()
+                waitForText("every Mon, Thu")
+                shot("88d-lara-reminders-$t")
+                // Settings › Devices › Lara.
+                if (w < 600) { onAllNodesWithTag("tab-settings")[0].performClick(); waitForIdle(); onNodeWithTag("settings-devices").performScrollTo().performClick() }
+                else { onAllNodesWithText("Settings")[0].performClick(); waitForIdle(); onNodeWithTag("settings-devices").performClick() }
+                waitForIdle()
+                onNodeWithTag("lara-allow").performScrollTo()
+                shot("88e-lara-settings-$t")
+                onNodeWithTag("lara-allow").performClick()
+                waitUntil(timeoutMillis = 5_000) { state.uiPrefs.laraAllowed }
+                state.lock()
+            }
+        } finally { showLaraSettings = false }
+    }
+
+    @Test fun `folding sections open top-down, never from the side`() {
+        for (theme in listOf(ThemeName.BLACK, ThemeName.PAPER)) runDesktopComposeUiTest(400, 860) {
+            val d = java.nio.file.Files.createTempDirectory("fold")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            state.attach(s)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("tab-settings").fetchSemanticsNodes().isNotEmpty() }
+            onAllNodesWithTag("tab-settings")[0].performClick(); waitForIdle()
+            onNodeWithTag("settings-about").performScrollTo().performClick(); waitForIdle()
+            onNodeWithTag("open-source").performScrollTo()
+            val t = if (theme == ThemeName.BLACK) "black" else "paper"
+            mainClock.autoAdvance = false
+            onNodeWithTag("open-source").performClick()
+            for (i in 0 until 4) { mainClock.advanceTimeBy(70); shot("84-unfold-$t-$i") }
+            mainClock.advanceTimeBy(600); mainClock.autoAdvance = true; waitForIdle()
+            waitForText("Kotlin and kotlinx")
+            // Every row starts at the same left edge while it opens: nothing slides in from the side.
+            val x0 = onNodeWithText("Kotlin and kotlinx", substring = true).fetchSemanticsNode().boundsInRoot.left
+            assertTrue(x0 > 10f, "the list is laid out from its left edge")
+            mainClock.autoAdvance = false
+            onNodeWithTag("open-source").performClick()
+            for (i in 0 until 3) { mainClock.advanceTimeBy(70); shot("84-fold-$t-$i") }
+            mainClock.advanceTimeBy(600); mainClock.autoAdvance = true; waitForIdle()
+            state.lock()
+        }
+    }
+
     @Test fun `history says it syncs, in the sheet and in Settings`() {
         for ((theme, w, h) in listOf(Triple(ThemeName.BLACK, 400, 860), Triple(ThemeName.PAPER, 1280, 820))) runDesktopComposeUiTest(w, h) {
             val d = java.nio.file.Files.createTempDirectory("hist")

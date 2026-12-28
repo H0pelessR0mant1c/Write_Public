@@ -16,6 +16,8 @@ class WriteApp : Application() {
         app.write.ui.Fonts.install { file, weight -> androidx.compose.ui.text.font.Font("fonts/$file", assets, weight) }
         // noBackupFilesDir is private to Write and never included in any Android backup.
         state = AppState(noBackupFilesDir.toPath(), argon2 = argon2ForThisDevice(), platformName = "Android")
+        // The link to Lara: her requests are answered (queued while locked) by the private LaraLinkService.
+        state.lara = LaraLink.inbox(this)
         // A fresh process holds no unlocked library: the widget goes back to "locked" (it never keeps anything on disk).
         runCatching { PlannerWidget.push(this, null) }
         // Files handed to other apps last time are gone.

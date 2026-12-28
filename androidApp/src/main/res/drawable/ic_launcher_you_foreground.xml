@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The W of the themed icon (hairlines thickened to survive at home-screen size), in the wallpaper's ink. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@mipmap/ic_launcher_monochrome" android:tint="@color/icon_you_ink" android:gravity="fill" />

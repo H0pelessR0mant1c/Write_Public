@@ -53,6 +53,13 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
+ * How the highlight pill moves (1.6.10, Settings › Appearance): "ink" draws in to a dot and swells again at the new
+ * label; "slide" keeps its size, glides across and settles into place with a small notch (a hair past, back, and a
+ * light tick), for people who'd rather it didn't react so much.
+ */
+val LocalPillMotion = androidx.compose.runtime.staticCompositionLocalOf { "ink" }
+
+/**
  * A row of labels with one highlighted by a pill that moves like a drop of ink: on a change it draws in to a dot,
  * glides across and swells again at the new label; it can be dragged along the row with a finger (snapping to the
  * nearest label on release, with a tick of haptics at each one). Labels under the pill are drawn in the pill's own
@@ -75,6 +82,7 @@ fun PillTrack(
     val p = LocalPalette.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val slide = LocalPillMotion.current == "slide"
     val shape = RoundedCornerShape(99.dp)
     val bounds = remember(labels.size) { mutableStateListOf<Rect?>().apply { repeat(labels.size) { add(null) } } }
     val progress = remember { Animatable(1f) }
@@ -96,6 +104,14 @@ fun PillTrack(
         }
         val t = progress.value
         val a = from?.takeIf { !it.isEmpty } ?: return to
+        if (slide) {
+            // Same size all the way; [t] runs a hair past 1 and back (the notch), so the centre does too.
+            val k = t.coerceIn(0f, 1f)
+            val cx = a.center.x + (to.center.x - a.center.x) * t
+            val cy = a.center.y + (to.center.y - a.center.y) * k
+            val w = a.width + (to.width - a.width) * k; val h = a.height + (to.height - a.height) * k
+            return Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        }
         val e = FastOutSlowInEasing.transform(t)
         val cx = a.center.x + (to.center.x - a.center.x) * e
         // How far it travels decides how far it draws in: next door barely shrinks, across the bar becomes a dot.
@@ -115,7 +131,14 @@ fun PillTrack(
         target = i
         if (i < 0) { dragX = null; return }
         dragX = null
-        scope.launch { progress.snapTo(0f); progress.animateTo(1f, tween(480)) }
+        scope.launch {
+            progress.snapTo(0f)
+            if (slide) {
+                // A quick glide that runs a few per cent past and settles back: the notch. Then a light tick.
+                progress.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 700f))
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else progress.animateTo(1f, tween(480))
+        }
     }
 
     LaunchedEffect(selected) { if (selected != target) glideTo(selected) else if (dragX != null) glideTo(selected) }

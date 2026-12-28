@@ -359,6 +359,8 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         Argb(bmp.width, bmp.height, px).also { bmp.recycle() }
     }.getOrNull()
 
+    override fun laraInstalled(): Boolean = LaraLink.installed(activity)
+
     override fun dynamicPalette(): Palette? {
         if (Build.VERSION.SDK_INT < 31) return null
         val dark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

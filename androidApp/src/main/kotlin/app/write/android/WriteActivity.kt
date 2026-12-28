@@ -21,7 +21,7 @@ class WriteActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A new app icon chosen in Settings takes effect here, before the window appears, once per start.
-        AppIcons.apply(this, state.uiPrefs.appIcon)
+        AppIcons.apply(this, AppIcons.key(state.uiPrefs.appIcon, state.uiPrefs.iconShape))
         platform = AndroidPlatform(this)
         enableEdgeToEdge()
         // The app switcher never shows a picture of your notes.

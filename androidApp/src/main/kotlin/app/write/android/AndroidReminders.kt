@@ -48,10 +48,28 @@ object AndroidReminders {
         val old = load(ctx)
         val am = ctx.getSystemService(AlarmManager::class.java)
         old.forEach { am.cancel(pending(ctx, it.id)) }
-        val entries = list.map { Entry(it.key.hashCode() and 0x7fffffff, it.at, it.title, it.repeat) }.distinctBy { it.id }
+        // Reminders Lara set while Write was locked and that aren't filed yet keep their alarms (normally none: they're
+        // filed the moment Write unlocks, before this runs).
+        val lara = runCatching { LaraLink.inbox(ctx).let { i -> i.lockedAlarms().map { lockedEntry(it, i.titlesAllowed) } } }.getOrDefault(emptyList())
+        val entries = (list.map { Entry(it.key.hashCode() and 0x7fffffff, it.at, it.title, it.repeat) } + lara).distinctBy { it.id }
         save(ctx, entries)
         entries.forEach { set(ctx, am, it) }
     }
+
+    /**
+     * A reminder Lara set while Write was locked: its alarm is set now, so it rings even before Write is opened
+     * (its title only if titles are allowed in Settings). A repeating one rings its first time; once Write opens, the
+     * reminder is filed and its full schedule takes over.
+     */
+    fun addLocked(ctx: Context, a: app.write.core.link.LockedAlarm, titles: Boolean) {
+        val e = lockedEntry(a, titles)
+        val entries = load(ctx).filter { it.id != e.id } + e
+        save(ctx, entries)
+        set(ctx, ctx.getSystemService(AlarmManager::class.java), e)
+    }
+
+    private fun lockedEntry(a: app.write.core.link.LockedAlarm, titles: Boolean) =
+        Entry(a.key.hashCode() and 0x7fffffff, a.at, if (titles) a.title else "", if (a.days.isEmpty()) a.repeat else Repeat.NONE)
 
     /** After a restart or update: put the saved reminders back. */
     fun restore(ctx: Context) {

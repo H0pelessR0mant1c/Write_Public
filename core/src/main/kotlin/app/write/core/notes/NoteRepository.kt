@@ -26,6 +26,8 @@ class NoteRepository(private val store: EncryptedStore, private val clock: () ->
     val tombstones = Tombstones(store, NOTES, clock)
     /** Earlier versions of each note, for rolling one back. */
     val history = NoteHistory(store, clock)
+    /** 1.6.10: days of the week and ticked days for repeating reminders, kept beside their notes. */
+    val reminderExtras = ReminderExtras(store, clock)
     val bookTombstones = Tombstones(store, BOOKS, clock)
 
     /** Records that couldn't be parsed (e.g. written by a newer version). Kept on disk untouched. */
@@ -86,6 +88,7 @@ class NoteRepository(private val store: EncryptedStore, private val clock: () ->
         _notes.update { it - id }
         tombstones.add(id)
         history.forget(id)
+        reminderExtras.forget(id)
         collectBlobs(n.blobRefs())
     }
 
@@ -189,6 +192,7 @@ class NoteRepository(private val store: EncryptedStore, private val clock: () ->
         val n = _notes.value[id]
         // Deleted for good on another device: its history goes too (as when a note is deleted for good here).
         history.forget(id)
+        reminderExtras.forget(id)
         if (n != null) { store.delete(NOTES, id); _notes.update { it - id }; collectBlobs(n.blobRefs()) }
         tombstones.add(id, at)
     }

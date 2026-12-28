@@ -2,7 +2,6 @@ package app.write.ui
 
 import androidx.compose.foundation.layout.Box
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -182,7 +181,7 @@ fun SetupScreen(state: AppState) {
                         }
                     }
                 }
-                AnimatedVisibility(usePassphrase) {
+                Unfold(usePassphrase) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Field(pass, { pass = it }, "Passphrase", secret = true, modifier = Modifier.testTag("setup-pass"))
                         Field(confirm, { confirm = it }, "Type it again", secret = true, modifier = Modifier.testTag("setup-confirm").onEnter { submit() })

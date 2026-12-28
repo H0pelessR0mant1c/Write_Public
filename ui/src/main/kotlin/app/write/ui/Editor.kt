@@ -821,7 +821,7 @@ fun NoteEditor(state: AppState, ed: EditorState, images: ImageCache, compact: Bo
                 Row(Modifier.fillMaxWidth().onLines(pitch).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(shortTime(ed.note.updatedAt), style = Type.small, color = ink.copy(alpha = 0.55f))
                     ed.note.reminder?.takeIf { !it.done }?.let { r ->
-                        Tag(chipTime(r.at) + if (r.repeat != app.write.core.model.Repeat.NONE) " · ${Reminders.label(r.repeat).lowercase()}" else "", icon = Icons.bell, onClick = onReminder)
+                        Tag(chipTime(r.at) + if (r.repeat != app.write.core.model.Repeat.NONE) " · ${Reminders.repeatText(r, (state.session?.notes?.reminderExtras?.daysFor(ed.note) ?: emptySet()))}" else "", icon = Icons.bell, onClick = onReminder)
                     }
                     ed.note.checklistProgress()?.let { (d, t) -> Tag("$d/$t done", color = p.ok) }
                     if (ed.reading) Tag("Reading", icon = Icons.bookOpen) { ed.reading = false }

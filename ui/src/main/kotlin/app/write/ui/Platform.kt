@@ -167,6 +167,9 @@ interface Platform {
     /** Material You colours from the wallpaper (Android 12+), or null. */
     fun dynamicPalette(): Palette? = null
 
+    /** 1.7.0: whether Lara's app is on this device (Settings offers the link only then). Android only. */
+    fun laraInstalled(): Boolean = false
+
     /** True if [QrScanner] can use a camera. */
     val canScanQr: Boolean get() = false
     @Composable fun QrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {}

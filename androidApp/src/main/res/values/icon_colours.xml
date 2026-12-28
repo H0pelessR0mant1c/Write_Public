@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Wallpaper" app icon's colours. Before Android 12 there are no wallpaper colours (and Settings doesn't offer
+     the icon), so these are only a fallback: parchment and its ink. -->
+<resources>
+    <color name="icon_you_background">#FFE3CF9F</color>
+    <color name="icon_you_ink">#FF24160C</color>
+</resources>

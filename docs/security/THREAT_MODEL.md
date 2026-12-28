@@ -53,6 +53,13 @@ protected (sizes are padded). Not hidden: roughly how many notes and attachments
 - **Network:** one TCP port (47820) and one UDP port (47821), open only while Write is unlocked (on Android, also
   only while it's on screen) and sync is on. Connections from public addresses are dropped. Only the fixed-size
   handshake is read before authentication.
+- **The link to Lara (Android, 1.7.0):** one bound service other apps can reach, answering a single call. Every call
+  is refused unless the link is on in Settings (off by default) and the caller is Lara's package signed with her
+  certificate (checked by SHA-256 on each call, through the system's own record of the calling app). Requests are size
+  limited, adds are rate limited (60 an hour), and the tools can only add notes, to-dos and reminders, take back what
+  Lara added while it's unchanged, and report states and two numbers; nothing can be read, changed or deleted beyond
+  that. While Write is locked her requests wait in a file sealed with a Keystore key that needs no unlocking (as the
+  reminders' schedule does), which is what lets her reminders ring before Write opens. No network is involved.
 - **OCR models:** bundled, SHA-256 checked before loading.
 - **No WebView, no scripting, no plug-ins.**
 

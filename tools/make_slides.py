@@ -159,6 +159,16 @@ DETAILS_NEW = [
 ]
 
 
+DETAILS_170 = [
+    ("Your colours, as picked", "Turn off Keep colours readable and accents, notebook colours and tinted pills use the colour exactly as you chose it."),
+    ("Square icons", "A full-bleed square icon for launchers that shrink app icons onto a white tile."),
+    ("A wallpaper icon", "On Android 12 and later, an icon in your wallpaper's colours, whatever style Write uses."),
+    ("A centred W", "The icon picker centres the copperplate W on its ink, swash and all."),
+    ("A pill that slides", "Choose Slide and the tab pill glides to its tab and settles with a small notch."),
+    ("Sections that unfold", "Fold-out sections open downward from their heading, never in from the side."),
+]
+
+
 def details_slide(items=None, title="The small things, done properly.", note="All built into Write today."):
     items = items or DETAILS
     im = backdrop()
@@ -195,6 +205,8 @@ def main():
     alt["09-details"] = "The small things, done properly. " + " ".join(f"{t}: {b}" for t, b in DETAILS)
     details_slide(DETAILS_NEW, "New, and small.", "New in Write 1.6.7.").save(f"{OUT}/devices/09b-details-1.6.7.png", optimize=True)
     alt["09b-details-1.6.7"] = "New, and small. " + " ".join(f"{t}: {b}" for t, b in DETAILS_NEW)
+    details_slide(DETAILS_170, "New, and small.", "New in Write 1.7.0.").save(f"{OUT}/devices/09c-details-1.7.0.png", optimize=True)
+    alt["09c-details-1.7.0"] = "New, and small. " + " ".join(f"{t}: {b}" for t, b in DETAILS_170)
     with open(f"{OUT}/alt.json", "w") as f:
         json.dump(alt, f, indent=1)
 
