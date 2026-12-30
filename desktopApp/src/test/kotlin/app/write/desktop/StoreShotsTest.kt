@@ -165,6 +165,39 @@ class StoreShotsTest {
         }
     }
 
+    /** A reminder every Monday and Thursday, in the reminder sheet. */
+    private fun ComposeUiTest.daysShot(set: String) {
+        onAllNodesWithTag("tab-reminders")[0].performClick(); waitForIdle()
+        onNodeWithTag("todo-handle").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("reminder-sheet").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag("reminder-title").performTextInput("Gym before work")
+        onNodeWithTag("reminder-repeat").performScrollTo().performClick(); waitForIdle()
+        onNodeWithText("Every week").performClick(); waitForIdle()
+        val start = java.time.LocalDate.now().dayOfWeek
+        for (c in listOf("MON", "THU")) if (app.write.core.notes.RepeatRule.dayOf(c) != start) onNodeWithTag("day-$c", useUnmergedTree = true).performClick()
+        if (start != java.time.DayOfWeek.MONDAY && start != java.time.DayOfWeek.THURSDAY)
+            onNodeWithTag("day-${app.write.core.notes.RepeatRule.DAY_CODES[start.value - 1]}", useUnmergedTree = true).performClick()
+        waitForText("Every Mon, Thu")
+        Thread.sleep(400); waitForIdle(); shot(set, "18-reminder-days")
+        onAllNodesWithContentDescription("Close without saving")[0].performClick(); waitForIdle()
+    }
+
+    @Test fun `reminder days screens`() {
+        if (System.getenv("WRITE_STORE_SHOTS") != "1") return
+        runDesktopComposeUiTest(1200, 1920) {
+            val state = AppState(Files.createTempDirectory("days-phone"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(2.625f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            daysShot("phone"); state.lock()
+        }
+        runDesktopComposeUiTest(1920, 1080) {
+            val state = AppState(Files.createTempDirectory("days-win"), argon2 = Argon2Params.FLOOR, networkSync = false)
+            setContent { CompositionLocalProvider(LocalDensity provides Density(1.25f)) { App(state, platform()) } }
+            val s = sample(state); state.attach(s); waitForText("Brand refresh")
+            daysShot("windows"); state.lock()
+        }
+    }
+
     @Test fun `pour mix screens`() {
         if (System.getenv("WRITE_STORE_SHOTS") != "1") return
         runDesktopComposeUiTest(1200, 1920) {

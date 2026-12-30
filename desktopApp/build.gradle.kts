@@ -49,7 +49,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Write"
-            packageVersion = "1.7.0"
+            packageVersion = "1.7.1"
             description = "Private notes, kept on your devices."
             vendor = "Write contributors"
             licenseFile.set(rootProject.file("LICENSE"))

@@ -827,6 +827,44 @@ class UiTest {
         } finally { showLaraSettings = false }
     }
 
+    @Test fun `a weekly reminder on chosen days, set in the reminder sheet`() {
+        for ((theme, w, h) in listOf(Triple(ThemeName.BLACK, 400, 860), Triple(ThemeName.PAPER, 1280, 820))) runDesktopComposeUiTest(w, h) {
+            val d = java.nio.file.Files.createTempDirectory("days")
+            val state = AppState(d, argon2 = Argon2Params.FLOOR, networkSync = false)
+            state.setTheme(theme)
+            setContent { App(state, DesktopPlatform()) }
+            val s = state.library.create(pass.toCharArray(), Argon2Params.FLOOR)
+            state.attach(s)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag("tab-reminders").fetchSemanticsNodes().isNotEmpty() }
+            onAllNodesWithTag("tab-reminders")[0].performClick(); waitForIdle()
+            onNodeWithTag("todo-handle").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("reminder-sheet").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithTag("reminder-title").performTextInput("Gym")
+            onNodeWithTag("reminder-repeat").performScrollTo().performClick(); waitForIdle()
+            onNodeWithText("Every week").performClick(); waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("reminder-days", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            // Monday and Thursday, and not the day it started on (unless that's one of them).
+            val start = java.time.LocalDate.now().dayOfWeek
+            for (c in listOf("MON", "THU")) if (app.write.core.notes.RepeatRule.dayOf(c) != start) onNodeWithTag("day-$c", useUnmergedTree = true).performClick()
+            if (start != java.time.DayOfWeek.MONDAY && start != java.time.DayOfWeek.THURSDAY)
+                onNodeWithTag("day-${app.write.core.notes.RepeatRule.DAY_CODES[start.value - 1]}", useUnmergedTree = true).performClick()
+            waitForText("Every Mon, Thu")
+            if (start != java.time.DayOfWeek.MONDAY && start != java.time.DayOfWeek.THURSDAY) waitForText("Starts ")
+            val t = if (theme == ThemeName.BLACK) "phone-black" else "wide-paper"
+            shot("89a-reminder-days-$t")
+            onNodeWithContentDescription("Save").performClick()
+            waitUntil(timeoutMillis = 5_000) { s.notes.active().any { it.title == "Gym" } }
+            val n = s.notes.active().single { it.title == "Gym" }
+            assertEquals(setOf(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.THURSDAY), s.notes.reminderExtras.daysFor(n))
+            val due = java.time.Instant.ofEpochMilli(n.reminder!!.dueAt).atZone(java.time.ZoneId.systemDefault()).dayOfWeek
+            assertTrue(due == java.time.DayOfWeek.MONDAY || due == java.time.DayOfWeek.THURSDAY, "starts on a chosen day")
+            onAllNodesWithText("All")[0].performClick(); waitForIdle()
+            waitForText("every Mon, Thu")
+            shot("89b-reminder-days-list-$t")
+            state.lock()
+        }
+    }
+
     @Test fun `folding sections open top-down, never from the side`() {
         for (theme in listOf(ThemeName.BLACK, ThemeName.PAPER)) runDesktopComposeUiTest(400, 860) {
             val d = java.nio.file.Files.createTempDirectory("fold")

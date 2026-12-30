@@ -5,11 +5,11 @@ between your own devices with no cloud server in between.
 
 <a href="https://github.com/H0pelessR0mant1c/Write_Public/releases"><img src="docs/buttons/download-github.svg" alt="Download on GitHub" width="260"></a> <a href="https://huggingface.co/H0pelessR0mant1c/write-releases"><img src="docs/buttons/download-hugging-face.svg" alt="Download on Hugging Face" width="260"></a>
 
-## Download 1.7.0
+## Download 1.7.1
 
-- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.7.0) (`arm64-v8a` for
+- **Android:** [signed APKs](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/android/1.7.1) (`arm64-v8a` for
   recent phones and tablets, `universal` for older ones), with `SHA256SUMS.txt`.
-- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.7.0),
+- **Windows:** [installer and portable zip](https://huggingface.co/H0pelessR0mant1c/write-releases/tree/main/windows/1.7.1),
   built by this repository's GitHub Actions.
 - **Or all of them on GitHub:** [Releases](https://github.com/H0pelessR0mant1c/Write_Public/releases), the
   same files, checked against Hugging Face's checksums before they're attached.
@@ -65,7 +65,12 @@ welcome here.
 
 <img src="docs/slides/14-history.png" alt="Every version, on every device. Earlier versions of each note sync with it, so a version kept on your laptop can be brought back on your phone. Nothing is dropped when two devices meet. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
 
-**Status: 1.7.0, beta.**
+<img src="docs/slides/15-reminder-days.png" alt="On the days you choose. A weekly reminder can ring on any days of the week: gym on Mondays and Thursdays, bins on Tuesdays. It starts on the next of them, and syncs to your other devices. A laptop running Write on Windows and a phone running Write on Android, with made-up sample notes." width="100%">
+
+**Status: 1.7.1, beta.**
+
+1.7.1: **Reminders on the days you choose:** Repeat › Every week, then pick the days (Mon and Thu, say); it starts on
+the next chosen day and syncs between copies of 1.7.0 and later.
 
 1.7.0: **Keep colours readable is optional** (off: colours exactly as picked). **Square and wallpaper app icons**,
 and a centred W in the picker. **Tab pill: Ink drop or Slide.** Fold-out sections open downward. **The link to

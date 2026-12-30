@@ -39,6 +39,7 @@ SLIDES = [
     ("11c-simple-same", "Simpler, not less private.", "The same encryption, sync, history and backups. Add the planner or the vault when you want them; switching back to everything loses nothing.", "23-simple-settings", "23-simple-settings"),
     ("13-pour-mix", "Pour your own.", "Pick four colours and Write pours them together, folding and veining like ink in water. Pour again for a new one; no two covers are alike.", "16-pour-mix", "16-pour-mix"),
     ("14-history", "Every version, on every device.", "Earlier versions of each note sync with it, so a version kept on your laptop can be brought back on your phone. Nothing is dropped when two devices meet.", "17-history", "17-history"),
+    ("15-reminder-days", "On the days you choose.", "A weekly reminder can ring on any days of the week: gym on Mondays and Thursdays, bins on Tuesdays. It starts on the next of them, and syncs to your other devices.", "18-reminder-days", "18-reminder-days"),
     ("12-share", "Share a note as a page.", "An image, an A4 PDF or plain text, on Write's papers with the text on its rules, pictures and tables included. Saved, or sent to an app; never uploaded.", "15-share", "15-share"),
     ("07-sync", "Sync between your own devices only.", "Over your own Wi-Fi, end-to-end encrypted. No server in between.", "09-devices", "09-devices"),
     ("10-beta", "Beta", "Write is still in beta. Keep a backup of your library; feedback is welcome.", "02-notes", "02-notes"),

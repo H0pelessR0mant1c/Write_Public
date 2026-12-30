@@ -131,6 +131,8 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
     var time by remember { mutableStateOf(startDue.toLocalTime().withSecond(0).withNano(0)) }
     var allDay by remember { mutableStateOf(r0?.allDay ?: false) }
     var repeat by remember { mutableStateOf(r0?.repeat ?: typedRepeat ?: Repeat.NONE) }
+    // 1.7.1: a weekly reminder on chosen days (kept beside the note, see ReminderExtras). Empty: its own day each week.
+    val days = remember { mutableStateListOf<java.time.DayOfWeek>().apply { holder?.let { addAll(repo.reminderExtras.daysFor(it, zone)) } } }
     val alerts = remember { mutableStateListOf<Int>().apply { addAll(r0?.alerts?.ifEmpty { null } ?: if (found != null) listOf(120, 2880) else listOf(0)) } }
     var book by remember { mutableStateOf(if (onNote) holder?.notebookId else holder?.notebookId) }
     var kind by remember { mutableStateOf(r0?.kind ?: if (found != null) "event" else "") }
@@ -153,7 +155,9 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
     val linked = link?.let { repo.get(it) }
     val eventKnown = kind == "event" || found != null || eventIn(linked) != null
 
+    /** When it's due: the date and time picked, or for a weekly one on chosen days, the first of those days from then. */
     fun due(): ZonedDateTime = (if (allDay) date.atTime(9, 0) else date.atTime(time)).atZone(zone)
+        .let { if (repeat == Repeat.WEEKLY && days.isNotEmpty()) app.write.core.notes.RepeatRule.firstOn(it, days.toSet()) else it }
 
     fun save() {
         if (title.isBlank() && !onNote) { error = "Give the reminder a title."; return }
@@ -175,6 +179,9 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
                 repo.update(n.copy(reminder = r, reminderOnly = true, side = state.securePrefs.currentSide)); n.id
             }
         }
+        // The chosen days go beside the reminder (or are cleared if it's no longer weekly on chosen days).
+        val chosen = if (repeat == Repeat.WEEKLY) days.toSet() else emptySet()
+        if (chosen.isNotEmpty() || repo.reminderExtras.get(id)?.days?.isNotEmpty() == true) repo.reminderExtras.setDays(id, chosen, r.dueAt, zone)
         state.refreshReminders()
         onClose(id)
     }
@@ -272,11 +279,28 @@ fun ReminderSheet(state: AppState, repo: NoteRepository, target: ReminderTarget,
                     Hairline()
                     var repeatOpen by remember { mutableStateOf(false) }
                     Box {
-                        SheetRow("Repeat", detail = if (repeat == Repeat.NONE) "Never" else Reminders.label(repeat), onClick = { repeatOpen = true })
+                        SheetRow("Repeat", detail = if (repeat == Repeat.NONE) "Never" else if (repeat == Repeat.WEEKLY && days.isNotEmpty()) "Every " + Reminders.daysLabel(days.toSet()) else Reminders.label(repeat),
+                            onClick = { repeatOpen = true }, testTag = "reminder-repeat")
                         DropdownMenu(repeatOpen, { repeatOpen = false }, containerColor = p.s1) {
-                            Repeat.entries.forEach { r -> DropdownMenuItem(text = { Text(if (r == Repeat.NONE) "Never" else Reminders.label(r), color = p.fg, style = Type.body) }, onClick = { repeat = r; repeatOpen = false }) }
+                            Repeat.entries.forEach { r -> DropdownMenuItem(text = { Text(if (r == Repeat.NONE) "Never" else Reminders.label(r), color = p.fg, style = Type.body) },
+                                onClick = { repeat = r; repeatOpen = false; if (r == Repeat.WEEKLY && days.isEmpty()) days.add(date.dayOfWeek) }) }
                         }
                     }
+                    // Every week: on which days. The reminder's own day is picked to start with; at least one stays picked.
+                    if (repeat == Repeat.WEEKLY) Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp).testTag("reminder-days"), horizontalArrangement = Arrangement.SpaceBetween) {
+                        java.time.DayOfWeek.entries.forEach { d ->
+                            val on = d in days
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(if (on) p.accent else Color.Transparent).border(1.dp, if (on) p.accent else p.line, CircleShape)
+                                .clickable(onClickLabel = d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())) { if (on) { if (days.size > 1) days.remove(d) } else days.add(d) }
+                                .testTag("day-${app.write.core.notes.RepeatRule.DAY_CODES[d.value - 1]}"), contentAlignment = Alignment.Center) {
+                                Text(d.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()), style = Type.label, color = if (on) p.onAccent else p.fg)
+                            }
+                        }
+                    }
+                    // The date picked isn't one of the days: say when it really starts.
+                    if (repeat == Repeat.WEEKLY && days.isNotEmpty() && date.dayOfWeek !in days)
+                        Text("Starts " + due().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")), style = Type.small, color = p.muted,
+                            modifier = Modifier.padding(bottom = 6.dp).testTag("reminder-starts"))
                 }
                 Card {
                     alerts.sorted().forEachIndexed { i, a ->
